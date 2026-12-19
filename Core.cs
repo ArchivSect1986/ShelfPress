@@ -458,7 +458,7 @@ namespace ShelfPress
     // Where the settings and the catalog are kept.
     public static class AppFolder
     {
-        // The program was called ArchivSteam up to 3.4 and ShelfCopy up to 4.1: files from then are carried over once.
+        // Test versions were called ArchivSteam and ShelfCopy: their files are carried over once.
         public static string File(string name)
         {
             string root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
