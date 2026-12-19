@@ -1,0 +1,98 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Windows.Forms;
+
+namespace ShelfPress
+{
+    class AboutForm : Form
+    {
+        public AboutForm()
+        {
+            Text = "About ShelfPress";
+            ClientSize = new Size(560, 500);
+            BackColor = Theme.Back;
+            ForeColor = Theme.Ink;
+            Font = new Font("Segoe UI", 9F);
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MinimizeBox = MaximizeBox = ShowInTaskbar = false;
+
+            var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(22) };
+            var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };
+            try
+            {
+                using (Stream ico = Assembly.GetExecutingAssembly().GetManifestResourceStream("app.ico"))
+                using (var i = new Icon(ico, 64, 64))
+                    head.Controls.Add(new PictureBox { Image = i.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(56, 56), Margin = new Padding(0, 2, 14, 0) });
+            }
+            catch (Exception) { }
+            var names = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+            Label title = Theme.Label("ShelfPress", Color.White);
+            title.Font = new Font("Segoe UI Semibold", 18F);
+            title.Margin = new Padding(0);
+            names.Controls.Add(title);
+            names.Controls.Add(Theme.Label("Physical copies of your PC games", Theme.Ink));
+            Version v = Assembly.GetExecutingAssembly().GetName().Version;
+            names.Controls.Add(Theme.Label("Version " + v.Major + "." + v.Minor + "   \u00A9 2026 ArchivSect1986", Theme.Dim));
+            head.Controls.Add(names);
+            t.Controls.Add(head);
+
+            Para(t, "Turns your installed Steam and Epic games into discs or USB sticks that install like classic retail PC games.", Theme.Ink);
+            Head(t, "Copy protection");
+            Para(t, "ShelfPress does not remove, bypass or change any copy protection or DRM. You still need Steam or the Epic Games Launcher, and the account that owns the games.", Theme.Dim);
+            Head(t, "Credits");
+            Para(t, "Save locations: PCGamingWiki (CC BY-NC-SA 3.0, non-commercial use only), by way of ludusavi-manifest by mtkennerly (MIT). Trimmed and reformatted for ShelfPress.", Theme.Dim);
+            var links = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+            links.Controls.Add(Link("PCGamingWiki", "https://www.pcgamingwiki.com"));
+            links.Controls.Add(Link("License", "https://creativecommons.org/licenses/by-nc-sa/3.0/"));
+            links.Controls.Add(Link("ludusavi-manifest", "https://github.com/mtkennerly/ludusavi-manifest"));
+            t.Controls.Add(links);
+            Head(t, "Disclaimer");
+            Para(t, "ShelfPress is an independent third-party utility and is not affiliated with, endorsed by, or sponsored by Valve Corporation or Epic Games, Inc. Steam is a trademark or registered trademark of Valve Corporation in the U.S. and/or other countries. Epic Games and the Epic Games Launcher are trademarks or registered trademarks of Epic Games, Inc. in the U.S. and/or other countries.", Theme.Dim);
+
+            var bar = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
+            Button close = Theme.Button("Close", true, (s, e) => Close());
+            bar.Controls.Add(close);
+            string help = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "HELP.md");
+            if (File.Exists(help)) bar.Controls.Add(Theme.Button("Help", false, (s, e) => Open("notepad.exe", "\"" + help + "\"")));
+            bar.Controls.Add(Theme.Button("GitHub", false, (s, e) => Open("https://github.com/ArchivSect1986/ShelfPress", "")));
+            t.Controls.Add(bar);
+            Controls.Add(t);
+            AcceptButton = CancelButton = close;
+        }
+
+        static void Head(TableLayoutPanel t, string text)
+        {
+            Label l = Theme.Label(text, Color.White);
+            l.Font = new Font("Segoe UI Semibold", 10F);
+            l.Margin = new Padding(0, 10, 0, 0);
+            t.Controls.Add(l);
+        }
+
+        static void Para(TableLayoutPanel t, string text, Color c)
+        {
+            Label l = Theme.Label(text, c);
+            l.MaximumSize = new Size(512, 0);
+            l.Margin = new Padding(0, 2, 0, 2);
+            t.Controls.Add(l);
+        }
+
+        LinkLabel Link(string text, string url)
+        {
+            var l = new LinkLabel { Text = text, AutoSize = true, LinkColor = Color.FromArgb(120, 170, 255), ActiveLinkColor = Color.White, Margin = new Padding(0, 2, 16, 2) };
+            l.LinkClicked += (s, e) => Open(url, "");
+            return l;
+        }
+
+        void Open(string what, string args)
+        {
+            try { using (Process.Start(new ProcessStartInfo(what, args) { UseShellExecute = true })) { } }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        }
+    }
+}
