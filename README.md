@@ -72,4 +72,4 @@ The ShelfPress code is released under the [MIT License](LICENSE). `SaveLocations
 
 ---
 
-<p align="center">Made by <a href="https://github.com/ArchivSect1986">ArchivSect1986</a> 💙</p>
+<p align="center">Made by <a href="https://github.com/ArchivSect1986">ArchivSect1986</a>
