@@ -20,7 +20,7 @@
 
 ShelfPress packages your installed Steam and Epic games into multi-disc ISOs or ready-to-run USB installers, complete with a classic setup wizard, save-game backups, and built-in bit-rot verification.
 
-## 📥 Download
+## 📥 Download [Releases](https://github.com/ArchivSect1986/ShelfPress/releases/latest)
 
 1. Get the latest zip from [Releases](https://github.com/ArchivSect1986/ShelfPress/releases/latest).
 2. Unzip it anywhere and run `ShelfPress.exe`. There is nothing to install.
