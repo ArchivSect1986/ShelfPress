@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="screenshot-main.png" alt="The ShelfPress main window with a game ticked and ready" width="90%">
+  <img src="screenshot-main.png" alt="The ShelfPress main window with a Steam game and an Epic game ready" width="90%">
 </p>
 
 ShelfPress packages your installed Steam and Epic games into multi-disc ISOs or ready-to-run USB installers, complete with a classic setup wizard, save-game backups, and built-in bit-rot verification.
@@ -30,6 +30,8 @@ Windows may show a "Windows protected your PC" message, because the program isn'
 ## ✨ Features
 
 - **Creates Discs & USB Drives:** Tick any installed game to generate ISOs sized for DVD or BD-R (automatically spanning multiple discs when needed), or copy directly to a USB stick.
+- **Setup That Looks the Part:** Setup shows the game's own background art and logo, and can play music of your choice.
+- **Burns Them Too:** Burn a whole set straight from ShelfPress. It asks for each blank disc and checks every disc after burning.
 - **Steam and Epic:** Games from both stores show up in one list, and can even share a collection.
 - **Custom Collections:** Bundle multiple games into a single set (such as your entire LEGO or Half-Life collection) with custom cover art and disc icons.
 - **Classic Retail Setup Experience:** Insert Disc 1 and run `Setup.exe`. ShelfPress copies the files into your Steam library or Epic folder, prompts for the next disc when needed, and adds the game to the launcher so it is ready to play. When installing a collection, simply check the specific titles you want.
@@ -48,6 +50,7 @@ Keep `SaveLocations.txt` next to `ShelfPress.exe`. See [HELP.md](HELP.md) for in
 <details>
 <summary>📸 <b>More screenshots</b></summary>
 <br>
+<p align="center"><img src="screenshot-setup.png" alt="Setup installing Bulletstorm: Full Clip Edition from a ShelfPress disc" width="60%"></p>
 <p align="center"><img src="screenshot-about.png" alt="The About ShelfPress window" width="60%"></p>
 </details>
 

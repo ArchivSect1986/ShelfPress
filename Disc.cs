@@ -126,6 +126,8 @@ namespace ShelfPress
         public byte[] Art;         // the same as a finished JPG, or null
         public string IconFile;    // may be null
         public byte[] Banner, Icon;        // a collection's own picture and disc icon, or null
+        public byte[] Hero, Logo, Music;   // Setup's background picture, the logo on it and its music, or null
+        public string MusicExt = ".mp3";
         public CatalogSet Result;  // filled in by the builder, for the catalog
         public Func<Game, byte[]> Saves;   // the game's save files as a zip, or null
     }
@@ -349,6 +351,9 @@ namespace ShelfPress
             if (o.Icon != null) d.Add("game.ico", o.Icon);
             else if (o.IconFile != null) d.Add("game.ico", File.ReadAllBytes(o.IconFile));
             if (o.Banner != null) d.Add("Data/banner.jpg", o.Banner);
+            if (o.Hero != null) d.Add("Data/hero.jpg", o.Hero);
+            if (o.Logo != null) d.Add("Data/logo.png", o.Logo);
+            if (o.Music != null) d.Add("Data/music" + o.MusicExt, o.Music);
             if (o.Art != null) d.Add("Data/header.jpg", o.Art);
             else if (o.ArtFile != null) d.Add("Data/header.jpg", File.ReadAllBytes(o.ArtFile));
             return d;
@@ -403,12 +408,29 @@ namespace ShelfPress
         public static byte[] AutoRun(string name, int number, int total, bool icon)
         {
             string title = Text.Ascii(name);
-            if (title == "") title = "Steam game";
+            if (title == "") title = "PC game";
             string s = "[autorun]\r\n";
             // Only Disc 1 starts Setup. Later discs go in while it is already running.
             if (number == 1) s += "open=Setup.exe\r\naction=Install " + title + "\r\n";
             if (icon || number == 1) s += "icon=" + (icon ? "game.ico" : "Setup.exe,0") + "\r\n";
-            return Encoding.ASCII.GetBytes(s + "label=" + title + (total > 1 ? " - Disc " + number : "") + "\r\n");
+            return Encoding.ASCII.GetBytes(s + "label=" + DriveName(title, number, total) + "\r\n");
+        }
+
+        // The name Windows shows for the drive. It has room for 32 characters, so a long title is shortened
+        // at a word and the disc number always stays: "Bulletstorm: Full Clip - Disc 1".
+        public static string DriveName(string title, int number, int total)
+        {
+            string end = total > 1 ? " - Disc " + number : "";
+            if (title.Length + end.Length <= 32) return title + end;
+            int room = 32 - end.Length;
+            string cut = title.Substring(0, room);
+            int space = cut.LastIndexOf(' ');
+            if (title[room] != ' ' && space > room / 2) cut = cut.Substring(0, space);
+            cut = cut.TrimEnd(' ', '-', ':', ',', '.', '&');
+            // a cut that ends in a small word reads badly ("The Skywalker - Disc 1" is fine, "The - Disc 1" isn't)
+            foreach (string w in new[] { " the", " of", " a", " an", " and", " to", " in", " for" })
+                if (cut.EndsWith(w, StringComparison.OrdinalIgnoreCase) && cut.Length > w.Length + 3) { cut = cut.Substring(0, cut.Length - w.Length).TrimEnd(' ', '-', ':', ',', '.', '&'); break; }
+            return cut + end;
         }
 
         public static byte[] Utf8(string s) { return new UTF8Encoding(false).GetBytes(s); }

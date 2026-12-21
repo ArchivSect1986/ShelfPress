@@ -53,7 +53,7 @@ namespace ShelfPress
             Directory.CreateDirectory(dir);
             var files = new List<string> { Path.Combine(disc, "Setup.exe"), Path.Combine(disc, "Setup.exe.config"), Path.Combine(disc, "game.ico") };
             string data = Path.Combine(disc, "Data");
-            files.AddRange(new[] { "disc.json", "header.jpg", "banner.jpg" }.Select(n => Path.Combine(data, n)));
+            files.AddRange(new[] { "disc.json", "header.jpg", "banner.jpg", "hero.jpg", "logo.png", "music.mp3", "music.wav" }.Select(n => Path.Combine(data, n)));
             files.AddRange(Directory.GetFiles(data, "appmanifest_*.acf"));
             files.AddRange(Directory.GetFiles(data, "epic_*.json"));
             files.AddRange(Directory.GetFiles(data, "art_*.jpg"));
@@ -198,11 +198,22 @@ namespace ShelfPress
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
-            Image art = LoadArt();
+            Image hero = Banner.Load(Path.Combine(_data, "hero.jpg"));
+            Image art = hero == null ? LoadArt() : null;
             string zip = DiscSet.SavesFile(_data, _info.AppId);
-            ClientSize = new Size(500, 190 + (zip == null ? 0 : 28) + (art == null ? 0 : 227) + (_pick ? 78 : 0));
-            var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(20) };
+            ClientSize = new Size(hero == null ? 500 : 620, 190 + (zip == null ? 0 : 28) + (art == null ? 0 : 227) + (hero == null ? 0 : 250) + (_pick ? 78 : 0));
+            var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(20, hero == null ? 20 : 4, 20, 20) };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            if (hero != null)
+            {
+                Controls.Add(new HeroPanel(hero, Banner.Load(Path.Combine(_data, "logo.png"))) { Dock = DockStyle.Top, Height = 250 });
+                string tune = SetupLook.MusicFile(_data);
+                if (tune != null)
+                {
+                    Shown += (s, e) => _music.Play(tune);
+                    FormClosed += (s, e) => _music.Dispose();
+                }
+            }
             if (art != null)
                 t.Controls.Add(new PictureBox { Image = art, SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Top, Height = 215, Margin = new Padding(0, 0, 0, 12) });
             Label title = Theme.Label(_info.Name, Color.White);
@@ -260,8 +271,10 @@ namespace ShelfPress
             buttons.Controls.Add(_go);
             buttons.Controls.Add(_saveButton);
             buttons.Controls.Add(_close);
+            if (SetupLook.MusicFile(_data) != null) buttons.Controls.Add(MuteButton(_music));
             t.Controls.Add(buttons);
             Controls.Add(t);
+            t.BringToFront();
 
             _watch.Tick += (s, e) => CheckInstalled();
             Shown += (s, e) => Begin();
@@ -269,6 +282,16 @@ namespace ShelfPress
         }
 
         static string Size_(long n) { return ShelfPress.Text.Size(n); }
+
+        readonly Music _music = new Music();
+
+        public static Button MuteButton(Music m)
+        {
+            Button b = null;
+            b = Theme.Button("Music off", false, (s, e) => { m.Mute(!m.Muted); b.Text = m.Muted ? "Music on" : "Music off"; });
+            b.Margin = new Padding(24, b.Margin.Top, 0, b.Margin.Bottom);
+            return b;
+        }
 
         Image LoadArt()
         {
