@@ -18,7 +18,6 @@ namespace ShelfPress
         readonly List<string> _libs;
         readonly DataGridView _grid = new DataGridView();
         readonly PictureBox _art = new PictureBox();
-        readonly Music _music = new Music();
         readonly ComboBox _lib = new ComboBox(), _epicLib = new ComboBox();
         readonly List<string> _epicPlaces;
         readonly bool _hasSteam, _hasEpic;      // which stores the games in this set are from
@@ -124,13 +123,6 @@ namespace ShelfPress
             buttons.Controls.Add(_go);
             buttons.Controls.Add(_saveButton);
             buttons.Controls.Add(_close);
-            string tune = SetupLook.MusicFile(data);
-            if (tune != null)
-            {
-                buttons.Controls.Add(SetupForm.MuteButton(_music));
-                Shown += (s, e) => _music.Play(tune);
-                FormClosed += (s, e) => _music.Dispose();
-            }
             t.Controls.Add(buttons, 0, 6);
             Controls.Add(t);
 

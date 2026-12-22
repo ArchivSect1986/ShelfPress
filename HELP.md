@@ -2,7 +2,7 @@
 
 ## Make a disc
 
-1. Check **Steam games are in** (`steamapps\common` in your Steam library) and pick where to save the ISOs. Epic games are found by themselves, wherever they are installed. **Epic games are in** fills itself in with Epic's install folder; any game folder there that the Epic Games Launcher no longer lists (for example after reinstalling Windows) shows as "Not in Epic's list". Install or locate it in the launcher first, then click **Rescan**.
+1. Check **Steam games are in** (`steamapps\common` in your Steam library) and pick where to save the ISOs. Epic games are found by themselves.
 2. Tick the games, choose the disc type and press **Make ISOs**.
 3. Burn them.
 
@@ -19,18 +19,6 @@ ShelfPress reads the list kept by the new Epic Games Launcher (released in Octob
 Setup copies the game to the folder you pick and adds it to Epic's list. Epic has to be closed for that last step: right-click its icon by the clock and choose Exit. Closing the window is not enough.
 
 Epic does not document this list and could change it. If ShelfPress does not recognize it, it leaves it alone and tells you what to do: press **Install** on the game in the launcher and choose the same folder. Epic then finds the files. A copy of the list from before the change is kept next to it as `installations.jsonl.shelfpress`.
-
-## Setup look
-
-Setup shows the game's big background picture across the top with its logo on it, taken from the artwork Steam or Epic already keeps on your PC. Click **Setup look...** to use one picture of your own instead, or to add music (MP3 or WAV, up to 30 MB) that plays while Setup is open. Setup has a **Music off** button. Your choice is used for every set you make after that, until you change it.
-
-## Burn the discs
-
-When a set of ISOs is ready, ShelfPress asks whether to burn it now. You can also click **Burn...** and pick any ISO of a set; the other discs of the set are found by themselves.
-
-Pick the drive and click **Burn**. ShelfPress asks for a blank disc each time, says which size it needs, and pushes out a disc that is already used or too small. With **Check each disc after burning** ticked, the drive opens and closes once after each disc so Windows can see what is on it, and the disc is then read back and compared with its checksums. The result goes into the catalog. If your drive can't close its tray by itself (a laptop or slot drive), push the disc back in when ShelfPress asks.
-
-Burning uses the disc burning built into Windows, so nothing else has to be installed. Don't stop a burn halfway: that disc can't be used afterwards.
 
 ## Copy to a USB stick
 
@@ -69,8 +57,6 @@ The catalog is kept in `%AppData%\ShelfPress\catalog.json`, with the version bef
 Discs made from a Steam backup hold `sku.sis`, `.csd` and `.csm` files instead, and Steam does that install itself.
 
 ## Installing
-
-Put in Disc 1 and choose **Run Setup.exe** if Windows offers it. Many Windows 11 PCs only offer "Open folder to view files", even for retail game discs. Then open the disc in File Explorer and double-click `Setup.exe`.
 
 Setup copies the game into a Steam library, checks it, asks for the next disc when needed, then restarts Steam. The game still needs Steam and the account that owns it.
 

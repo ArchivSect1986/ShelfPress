@@ -164,39 +164,6 @@ namespace ShelfPress
             return games;
         }
 
-        // Where Epic puts new games: its own setting, or else the folder most of the installed games are in.
-        public static string DefaultFolder()
-        {
-            try
-            {
-                string d = Str(ReadCache("settings", "app-settings.json"), "defaultInstallDir").TrimEnd('\\', '/');
-                if (d != "" && Path.IsPathRooted(d)) return d;
-                return Installs().Values.Where(IsGame).Select(x => Path.GetDirectoryName(Str(x, "dir").TrimEnd('\\', '/')))
-                    .Where(x => !string.IsNullOrEmpty(x)).GroupBy(x => x, StringComparer.OrdinalIgnoreCase)
-                    .OrderByDescending(x => x.Count()).Select(x => x.Key).FirstOrDefault() ?? "";
-            }
-            catch (Exception) { return ""; }
-        }
-
-        // Game folders in this folder (or the folder itself) that Epic installed but its launcher no longer lists,
-        // for example after Windows was reinstalled. They're shown so it's clear why they can't be archived.
-        public static List<Game> NotListed(string folder, IEnumerable<string> listed)
-        {
-            var games = new List<Game>();
-            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return games;
-            var known = new HashSet<string>(listed.Where(x => !string.IsNullOrEmpty(x)).Select(x => x.TrimEnd('\\', '/')), StringComparer.OrdinalIgnoreCase);
-            var dirs = new List<string> { folder.TrimEnd('\\', '/') };
-            try { dirs.AddRange(Directory.GetDirectories(folder)); } catch (Exception) { }
-            foreach (string dir in dirs)
-            {
-                string name = Path.GetFileName(dir), store = Path.Combine(dir, ".egstore");
-                if (string.IsNullOrEmpty(name) || known.Contains(dir) || !Directory.Exists(store)) continue;
-                try { if (Directory.GetFiles(store, "*.manifest").Length == 0) continue; } catch (Exception) { continue; }
-                games.Add(new Game { AppId = Id("folder:" + dir.ToLowerInvariant()), Name = name, InstallDir = name, EpicDir = dir, NotListed = true });
-            }
-            return games;
-        }
-
         static long Size(Dictionary<string, object> sizes, string artifactId, string dir)
         {
             object list;

@@ -24,7 +24,6 @@ namespace ShelfPress
         public Backup Backup;        // an existing Steam backup, or null
 
         public string EpicDir, EpicId;      // Epic games: the game folder and the installation ID
-        public bool NotListed;              // an Epic game folder that Epic's launcher doesn't list, so it can't be archived
 
         public string Folder { get { return EpicDir ?? Path.Combine(SteamApps, "common", InstallDir); } }
 
@@ -41,7 +40,6 @@ namespace ShelfPress
             {
                 if (Ready) return "Ready (Steam backup)";
                 if (HasFiles) return "Ready";
-                if (NotListed) return "Not in Epic's list";
                 return Backup != null ? Backup.Problem : "Not fully installed";
             }
         }
@@ -460,7 +458,7 @@ namespace ShelfPress
     // Where the settings and the catalog are kept.
     public static class AppFolder
     {
-        // Test versions were called ArchivSteam and ShelfCopy: their files are carried over once.
+        // The program was called ArchivSteam up to 3.4 and ShelfCopy up to 4.1: files from then are carried over once.
         public static string File(string name)
         {
             string root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -485,9 +483,6 @@ namespace ShelfPress
     public class Settings
     {
         public string GamesFolder { get; set; }
-        public string EpicFolder { get; set; }
-        public string SetupPicture { get; set; }       // empty: the game's own artwork
-        public string SetupMusic { get; set; }         // empty: no music
         public string BackupFolder { get; set; }
         public string OutputFolder { get; set; }
         public int Media { get; set; }
@@ -498,9 +493,6 @@ namespace ShelfPress
         public Settings()
         {
             GamesFolder = @"D:\SteamLibrary\steamapps\common";
-            EpicFolder = "";
-            SetupPicture = "";
-            SetupMusic = "";
             BackupFolder = "";
             OutputFolder = "";
             Media = 3;
@@ -521,9 +513,6 @@ namespace ShelfPress
                     if (s != null)
                     {
                         if (s.SaveFolders == null) s.SaveFolders = new Dictionary<string, List<string>>();
-                        if (s.EpicFolder == null) s.EpicFolder = "";
-                        if (s.SetupPicture == null) s.SetupPicture = "";
-                        if (s.SetupMusic == null) s.SetupMusic = "";
                         return s;
                     }
                 }
