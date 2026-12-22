@@ -13,18 +13,23 @@ namespace ShelfPress
     public static class Stores
     {
         public static bool IsEpic(string id) { return id.Length == 11 && id[0] == 'e' && id.Skip(1).All(c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f'); }
-        public static bool IsId(string id) { return !string.IsNullOrEmpty(id) && (Steam.IsDigits(id) || IsEpic(id)); }
-        public static string Name(string id) { return IsEpic(id) ? "Epic" : "Steam"; }
+        public static bool IsGog(string id) { return Gog.IsGog(id); }
+        public static bool IsId(string id) { return !string.IsNullOrEmpty(id) && (Steam.IsDigits(id) || IsEpic(id) || IsGog(id)); }
+        public static string Name(string id) { return IsEpic(id) ? "Epic" : IsGog(id) ? "GOG" : "Steam"; }
 
         // The store's own note that a game is installed. It goes on Disc 1 and back into the store during Setup.
-        public static string RecordName(string id) { return IsEpic(id) ? "epic_" + id + ".json" : "appmanifest_" + id + ".acf"; }
+        public static string RecordName(string id) { return IsEpic(id) ? "epic_" + id + ".json" : IsGog(id) ? "gog_" + id.Substring(1) + ".json" : "appmanifest_" + id + ".acf"; }
 
-        public static byte[] Record(Game g) { return IsEpic(g.AppId) ? Epic.Record(g) : File.ReadAllBytes(g.ManifestPath); }
+        public static byte[] Record(Game g) { return IsEpic(g.AppId) ? Epic.Record(g) : IsGog(g.AppId) ? Gog.Record(g) : File.ReadAllBytes(g.ManifestPath); }
+
+        // The store's own version of the game, from its record on the disc.
+        public static string RecordVersion(byte[] rec, string id) { return IsEpic(id) ? Epic.RecordVersion(rec, id) : IsGog(id) ? Gog.RecordVersion(rec, id) : Steam.ReadManifest(rec).BuildId; }
 
         public static void CheckUnchanged(Game g, byte[] before)
         {
             bool same;
             if (IsEpic(g.AppId)) same = Epic.Record(g).SequenceEqual(before);
+            else if (IsGog(g.AppId)) same = Gog.Record(g).SequenceEqual(before);
             else
             {
                 Game now = Steam.ReadManifest(g.ManifestPath);
@@ -33,7 +38,7 @@ namespace ShelfPress
             if (!same) throw new IOException(Name(g.AppId) + " updated " + g.Name + " while it was being read. Try again.");
         }
 
-        public static string FindWideArt(string id, bool wide) { return IsEpic(id) ? Epic.Art(id, wide) : Steam.FindWideArt(id, wide); }
+        public static string FindWideArt(string id, bool wide) { return IsEpic(id) ? Epic.Art(id, wide) : IsGog(id) ? (wide ? Gog.Art(id, true) : null) : Steam.FindWideArt(id, wide); }
     }
 
     // The new Epic Games Launcher (2026). It keeps one line per change in installations.jsonl and reads the file when it starts;
@@ -68,6 +73,15 @@ namespace ShelfPress
             Process[] list = Process.GetProcessesByName("EpicGamesLauncher");
             foreach (Process p in list) p.Dispose();
             return list.Length > 0;
+        }
+
+        // Ends the launcher and its helper processes, like End task, and waits up to 15 seconds for them to go.
+        public static void Stop(System.Threading.CancellationToken token)
+        {
+            foreach (string name in new[] { "EpicGamesLauncher", "EpicWebHelper" })
+                foreach (Process p in Process.GetProcessesByName(name))
+                    using (p) { try { p.Kill(); } catch (Exception) { } }      // already gone, or not ours to end
+            for (int i = 0; i < 30 && IsRunning(); i++) token.WaitHandle.WaitOne(500);
         }
 
         public static string Id(string artifactId)
@@ -161,6 +175,39 @@ namespace ShelfPress
                 }
             }
             catch (Exception ex) { log("Epic games were skipped: " + ex.Message); }
+            return games;
+        }
+
+        // Where Epic puts new games: its own setting, or else the folder most of the installed games are in.
+        public static string DefaultFolder()
+        {
+            try
+            {
+                string d = Str(ReadCache("settings", "app-settings.json"), "defaultInstallDir").TrimEnd('\\', '/');
+                if (d != "" && Path.IsPathRooted(d)) return d;
+                return Installs().Values.Where(IsGame).Select(x => Path.GetDirectoryName(Str(x, "dir").TrimEnd('\\', '/')))
+                    .Where(x => !string.IsNullOrEmpty(x)).GroupBy(x => x, StringComparer.OrdinalIgnoreCase)
+                    .OrderByDescending(x => x.Count()).Select(x => x.Key).FirstOrDefault() ?? "";
+            }
+            catch (Exception) { return ""; }
+        }
+
+        // Game folders in this folder (or the folder itself) that Epic installed but its launcher no longer lists,
+        // for example after Windows was reinstalled. They're shown so it's clear why they can't be archived.
+        public static List<Game> NotListed(string folder, IEnumerable<string> listed)
+        {
+            var games = new List<Game>();
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return games;
+            var known = new HashSet<string>(listed.Where(x => !string.IsNullOrEmpty(x)).Select(x => x.TrimEnd('\\', '/')), StringComparer.OrdinalIgnoreCase);
+            var dirs = new List<string> { folder.TrimEnd('\\', '/') };
+            try { dirs.AddRange(Directory.GetDirectories(folder)); } catch (Exception) { }
+            foreach (string dir in dirs)
+            {
+                string name = Path.GetFileName(dir), store = Path.Combine(dir, ".egstore");
+                if (string.IsNullOrEmpty(name) || known.Contains(dir) || !Directory.Exists(store)) continue;
+                try { if (Directory.GetFiles(store, "*.manifest").Length == 0) continue; } catch (Exception) { continue; }
+                games.Add(new Game { AppId = Id("folder:" + dir.ToLowerInvariant()), Name = name, InstallDir = name, EpicDir = dir, NotListed = true });
+            }
             return games;
         }
 

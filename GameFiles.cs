@@ -398,7 +398,7 @@ namespace ShelfPress
     public class GameInstaller : IDisposable
     {
         readonly DiscInfo _info;
-        readonly bool _epic;
+        readonly bool _epic, _gog;
         readonly byte[] _record;
         readonly string _tmp, _gameDir, _manifestTarget;
 
@@ -410,9 +410,10 @@ namespace ShelfPress
         {
             _info = info;
             _epic = Stores.IsEpic(info.AppId);
+            _gog = Stores.IsGog(info.AppId);
             _record = File.ReadAllBytes(Path.Combine(dataDir, Stores.RecordName(info.AppId)));
             _tmp = Path.Combine(place, "ShelfPress_install_" + info.AppId);
-            _gameDir = _epic ? Path.Combine(place, info.InstallDir) : Path.Combine(place, "common", info.InstallDir);
+            _gameDir = _epic || _gog ? Path.Combine(place, info.InstallDir) : Path.Combine(place, "common", info.InstallDir);
             _manifestTarget = Path.Combine(place, Stores.RecordName(info.AppId));
         }
 
@@ -422,6 +423,11 @@ namespace ShelfPress
             {
                 Epic.CheckRecord(_record, _info.AppId);
                 if (Epic.IsInstalled(_info.AppId)) throw new IOException("Epic already lists this game as installed.");
+            }
+            else if (_gog)
+            {
+                Gog.CheckRecord(_record, _info.AppId);
+                if (Gog.IsInstalled(_info.AppId)) throw new IOException("This game is already installed in " + Gog.InstalledDir(_info.AppId));
             }
             else
             {
@@ -468,6 +474,12 @@ namespace ShelfPress
             Check();
             Directory.CreateDirectory(Path.GetDirectoryName(_gameDir));
             Directory.Move(Path.Combine(_tmp, _info.InstallDir), _gameDir);
+            if (_gog)
+            {
+                try { Note = Gog.Register(_record, _info.AppId, _gameDir); }
+                catch (Exception ex) { Note = _info.Name + " is copied to " + _gameDir + ", but it couldn't be set up: " + ex.Message; }
+                return;
+            }
             if (_epic)
             {
                 try { Epic.Register(_record, _info.AppId, _gameDir); }
@@ -482,6 +494,8 @@ namespace ShelfPress
             try { File.WriteAllBytes(_manifestTarget, _record); }
             catch (Exception) { Directory.Move(_gameDir, Path.Combine(_tmp, _info.InstallDir)); throw; }
         }
+
+        public string GameDir { get { return _gameDir; } }
 
         public void Dispose() { DiscBuilder.TryDelete(_tmp); }
     }

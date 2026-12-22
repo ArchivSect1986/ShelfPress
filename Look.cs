@@ -28,8 +28,12 @@ namespace ShelfPress
             {
                 string dir = Path.Combine(cache, appId);
                 if (!Directory.Exists(dir)) return null;
-                return Directory.GetFiles(dir, "*" + kind + "*" + ext, SearchOption.AllDirectories)
+                string found = Directory.GetFiles(dir, "*" + kind + "*" + ext, SearchOption.AllDirectories)
                     .Where(x => x.IndexOf("blur", StringComparison.OrdinalIgnoreCase) < 0).OrderBy(x => Path.GetFileName(x).Length).FirstOrDefault();
+                // newer Steam saves some of them without the "library_" part, such as logo.png
+                if (found == null && kind.StartsWith("library_"))
+                    found = Directory.GetFiles(dir, kind.Substring(8) + ext, SearchOption.AllDirectories).FirstOrDefault();
+                return found;
             }
             catch (Exception) { return null; }
         }
@@ -38,12 +42,15 @@ namespace ShelfPress
         public static void Fill(BuildOptions o, Game g, Settings s)
         {
             string own = s.SetupPicture;
+            string hero = ArtCache.Get(g.AppId, "hero"), logo = ArtCache.Get(g.AppId, "logo");
             if (!string.IsNullOrEmpty(own) && File.Exists(own)) o.Hero = Jpeg(own);
+            else if (hero != null) { o.Hero = Jpeg(hero); o.Logo = Png(logo); }
             else if (Stores.IsEpic(g.AppId)) o.Hero = Jpeg(Epic.Art(g.AppId, true));
+            else if (Stores.IsGog(g.AppId)) o.Hero = Jpeg(Gog.Art(g.AppId, true));
             else
             {
                 o.Hero = Jpeg(SteamFile(g.AppId, "library_hero", ".jpg"));
-                if (o.Hero != null) o.Logo = Png(SteamFile(g.AppId, "library_logo", ".png"));
+                if (o.Hero != null) o.Logo = Png(logo ?? SteamFile(g.AppId, "library_logo", ".png"));
             }
             FillMusic(o, s);
         }
@@ -155,7 +162,7 @@ namespace ShelfPress
             float w = _hero.Width * scale, h = _hero.Height * scale;
             g.DrawImage(_hero, (Width - w) / 2, Math.Min(0, (Height - h) * 0.35f), w, h);
             var fade = new Rectangle(0, Height / 3, Width, Height - Height / 3 + 1);
-            using (var b = new LinearGradientBrush(fade, Color.FromArgb(0, Theme.Back), Theme.Back, LinearGradientMode.Vertical)) g.FillRectangle(b, fade);
+            using (var b = new LinearGradientBrush(Rectangle.Inflate(fade, 0, 2), Color.FromArgb(0, Theme.Back), Theme.Back, LinearGradientMode.Vertical)) g.FillRectangle(b, fade);
             if (_logo != null)
             {
                 float ls = Math.Min(Width * 0.5f / _logo.Width, Height * 0.45f / _logo.Height);

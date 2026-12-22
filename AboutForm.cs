@@ -42,9 +42,9 @@ namespace ShelfPress
             head.Controls.Add(names);
             t.Controls.Add(head);
 
-            Para(t, "Turns your installed Steam and Epic games into discs or USB sticks that install like classic retail PC games.", Theme.Ink);
+            Para(t, "Turns your installed Steam, Epic and GOG games into discs or USB sticks that install like classic retail PC games.", Theme.Ink);
             Head(t, "Copy protection");
-            Para(t, "ShelfPress does not remove, bypass or change any copy protection or DRM. You still need Steam or the Epic Games Launcher, and the account that owns the games.", Theme.Dim);
+            Para(t, "ShelfPress does not remove, bypass or change any copy protection or DRM. You still need Steam or the Epic Games Launcher, and the account that owns the games. GOG games are DRM-free and need no launcher.", Theme.Dim);
             Head(t, "Credits");
             Para(t, "Save locations: PCGamingWiki (CC BY-NC-SA 3.0, non-commercial use only), by way of ludusavi-manifest by mtkennerly (MIT). Trimmed and reformatted for ShelfPress.", Theme.Dim);
             var links = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
@@ -53,7 +53,7 @@ namespace ShelfPress
             links.Controls.Add(Link("ludusavi-manifest", "https://github.com/mtkennerly/ludusavi-manifest"));
             t.Controls.Add(links);
             Head(t, "Disclaimer");
-            Para(t, "ShelfPress is an independent third-party utility and is not affiliated with, endorsed by, or sponsored by Valve Corporation or Epic Games, Inc. Steam is a trademark or registered trademark of Valve Corporation in the U.S. and/or other countries. Epic Games and the Epic Games Launcher are trademarks or registered trademarks of Epic Games, Inc. in the U.S. and/or other countries.", Theme.Dim);
+            Para(t, "ShelfPress is an independent third-party utility and is not affiliated with, endorsed by, or sponsored by Valve Corporation, Epic Games, Inc. or GOG sp. z o.o. Steam is a trademark or registered trademark of Valve Corporation in the U.S. and/or other countries. Epic Games and the Epic Games Launcher are trademarks or registered trademarks of Epic Games, Inc. in the U.S. and/or other countries. GOG and GOG Galaxy are trademarks of GOG sp. z o.o.", Theme.Dim);
 
             var bar = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
             Button close = Theme.Button("Close", true, (s, e) => Close());

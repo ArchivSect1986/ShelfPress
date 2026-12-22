@@ -150,7 +150,7 @@ namespace ShelfPress
         static string ReadMe(string name, List<Game> games, bool toFolder)
         {
             var t = new List<string> { name, "" };
-            t.AddRange(games.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => "  " + g.Name + (Stores.IsEpic(g.AppId) ? "  (Epic, files " + g.AppId + ")" : "  (Steam app " + g.AppId + ")")));
+            t.AddRange(games.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => "  " + g.Name + (Stores.IsEpic(g.AppId) ? "  (Epic, files " + g.AppId + ")" : Stores.IsGog(g.AppId) ? "  (GOG, files " + g.AppId + ")" : "  (Steam app " + g.AppId + ")")));
             t.AddRange(new[]
             {
                 "", "Run Setup.exe" + (toFolder ? "" : " on Disc 1") + " and tick the games you want.",

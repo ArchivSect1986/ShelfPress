@@ -92,9 +92,9 @@ namespace ShelfPress
         {
             var places = new List<string>();
             string[] known;
-            if (Stores.IsEpic(appId))
+            if (Stores.IsEpic(appId) || Stores.IsGog(appId))
             {
-                string cloud = Epic.SavePlace(appId);
+                string cloud = Stores.IsEpic(appId) ? Epic.SavePlace(appId) : null;
                 if (cloud != null) places.Add(cloud);
                 if (Known().TryGetValue("=" + Plain(title), out known)) places.AddRange(known);      // Epic games are looked up by name
             }

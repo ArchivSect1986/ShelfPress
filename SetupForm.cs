@@ -23,6 +23,12 @@ namespace ShelfPress
             string here = AppDomain.CurrentDomain.BaseDirectory;
             try
             {
+                if (args.Length == 2 && args[0] == "--gog-register")
+                {
+                    // Setup asked Windows to run this part as administrator: it writes a GOG game's registry values
+                    try { Gog.WriteRegistry(args[1]); Environment.Exit(0); }
+                    catch (Exception) { Environment.Exit(1); }
+                }
                 if (args.Length == 3 && args[0] == "--setup") RunSetup(args[1], args[2]);
                 else if (File.Exists(Path.Combine(here, "Data", "disc.json"))) StartFromDisc(here);
                 else Application.Run(new MainForm());
@@ -53,9 +59,10 @@ namespace ShelfPress
             Directory.CreateDirectory(dir);
             var files = new List<string> { Path.Combine(disc, "Setup.exe"), Path.Combine(disc, "Setup.exe.config"), Path.Combine(disc, "game.ico") };
             string data = Path.Combine(disc, "Data");
-            files.AddRange(new[] { "disc.json", "header.jpg", "banner.jpg" }.Select(n => Path.Combine(data, n)));
+            files.AddRange(new[] { "disc.json", "header.jpg", "banner.jpg", "hero.jpg", "logo.png", "music.mp3", "music.wav" }.Select(n => Path.Combine(data, n)));
             files.AddRange(Directory.GetFiles(data, "appmanifest_*.acf"));
             files.AddRange(Directory.GetFiles(data, "epic_*.json"));
+            files.AddRange(Directory.GetFiles(data, "gog_*.json"));
             files.AddRange(Directory.GetFiles(data, "art_*.jpg"));
             files.AddRange(Directory.GetFiles(data, "saves_*.zip"));
             foreach (string f in files)
@@ -102,17 +109,40 @@ namespace ShelfPress
                 if (d.DriveType == DriveType.CDRom && d.Name != start) yield return d.Name;
         }
 
-        // Epic has no command to close it, and closing its window only hides it, so this asks.
+        // Epic has no command to close it, and closing its window only hides it, so this asks. "Close Epic for me" ends the
+        // launcher like End task in Task Manager, only when the person presses it.
         public static void CloseEpic(Form owner, CancellationToken token)
         {
             while (Epic.IsRunning())
             {
                 token.ThrowIfCancellationRequested();
-                bool retry = (bool)owner.Invoke(new Func<bool>(() => MessageBox.Show(owner,
-                    "The Epic Games Launcher has to be closed for the last step.\n\nRight-click its icon by the clock, choose Exit, then press Retry here.", owner.Text,
-                    MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) == DialogResult.Retry));
-                if (!retry) throw new OperationCanceledException();
+                DialogResult r = (DialogResult)owner.Invoke(new Func<DialogResult>(() => AskEpic(owner)));
+                if (r == DialogResult.Cancel) throw new OperationCanceledException();
+                if (r == DialogResult.Yes) Epic.Stop(token);
                 token.WaitHandle.WaitOne(1500);
+            }
+        }
+
+        static DialogResult AskEpic(Form owner)
+        {
+            using (Form f = Theme.Dialog(owner.Text, 470, 200))
+            {
+                var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(18) };
+                var l = Theme.Label("The Epic Games Launcher has to be closed for the last step.\n\nRight-click its icon by the clock, choose Exit, then press Retry. " +
+                    "Or press Close Epic for me: Setup ends the launcher like End task in Task Manager. Anything Epic is downloading right now stops.", Theme.Ink);
+                l.MaximumSize = new Size(430, 0);
+                t.Controls.Add(l);
+                var bar = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
+                Button retry = Theme.Button("Retry", true, (s, e) => f.DialogResult = DialogResult.Retry);
+                bar.Controls.Add(retry);
+                bar.Controls.Add(Theme.Button("Close Epic for me", false, (s, e) => f.DialogResult = DialogResult.Yes));
+                bar.Controls.Add(Theme.Button("Cancel", false, (s, e) => f.DialogResult = DialogResult.Cancel));
+                t.Controls.Add(bar);
+                f.Controls.Add(t);
+                f.AcceptButton = retry;
+                f.StartPosition = FormStartPosition.CenterParent;
+                DialogResult r = f.ShowDialog(owner);
+                return r == DialogResult.Yes || r == DialogResult.Retry ? r : DialogResult.Cancel;
             }
         }
 
@@ -162,7 +192,8 @@ namespace ShelfPress
         readonly string _data, _disc;
         readonly DiscInfo _info;
         readonly bool _cd;       // false when started from a USB stick or a folder
-        readonly bool _epic;
+        readonly bool _epic, _gog;
+        string _gogDir;      // where a GOG game was put, for Play
         readonly bool _multi, _files, _pick;     // _files: the discs hold the game itself, not a Steam backup
         readonly List<string> _places = new List<string>();      // what the drop-down offers: Steam libraries, or drives
         readonly ComboBox _drive = new ComboBox();
@@ -184,6 +215,7 @@ namespace ShelfPress
             _multi = _info.Total > 1;
             _files = _info.InstallDir != null;
             _epic = Stores.IsEpic(_info.AppId);
+            _gog = Stores.IsGog(_info.AppId);
             _pick = _files || _multi;
             try { _cd = new DriveInfo(Path.GetPathRoot(_disc)).DriveType == DriveType.CDRom; } catch (Exception) { _cd = true; }
 
@@ -198,11 +230,22 @@ namespace ShelfPress
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
-            Image art = LoadArt();
+            Image hero = Banner.Load(Path.Combine(_data, "hero.jpg"));
+            Image art = hero == null ? LoadArt() : null;
             string zip = DiscSet.SavesFile(_data, _info.AppId);
-            ClientSize = new Size(500, 190 + (zip == null ? 0 : 28) + (art == null ? 0 : 227) + (_pick ? 78 : 0));
-            var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(20) };
+            ClientSize = new Size(hero == null ? 500 : 620, 190 + (zip == null ? 0 : 28) + (art == null ? 0 : 227) + (hero == null ? 0 : 250) + (_pick ? 78 : 0));
+            var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(20, hero == null ? 20 : 4, 20, 20) };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            if (hero != null)
+            {
+                Controls.Add(new HeroPanel(hero, Banner.Load(Path.Combine(_data, "logo.png"))) { Dock = DockStyle.Top, Height = 250 });
+                string tune = SetupLook.MusicFile(_data);
+                if (tune != null)
+                {
+                    Shown += (s, e) => _music.Play(tune);
+                    FormClosed += (s, e) => _music.Dispose();
+                }
+            }
             if (art != null)
                 t.Controls.Add(new PictureBox { Image = art, SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Top, Height = 215, Margin = new Padding(0, 0, 0, 12) });
             Label title = Theme.Label(_info.Name, Color.White);
@@ -218,7 +261,7 @@ namespace ShelfPress
 
             if (_pick)
             {
-                t.Controls.Add(Theme.Label(_epic ? "Install to this folder" : _files ? "Install to this Steam library" : "Copy the discs to this drive first (removed again after the install)", Theme.Dim));
+                t.Controls.Add(Theme.Label(_epic || _gog ? "Install to this folder" : _files ? "Install to this Steam library" : "Copy the discs to this drive first (removed again after the install)", Theme.Dim));
                 _drive.DropDownStyle = ComboBoxStyle.DropDownList;
                 _drive.FlatStyle = FlatStyle.Flat;
                 _drive.BackColor = Theme.Field;
@@ -226,14 +269,15 @@ namespace ShelfPress
                 _drive.Dock = DockStyle.Top;
                 _drive.Margin = new Padding(0, 0, 0, 6);
                 if (_epic) _places.AddRange(Epic.Places());
+                else if (_gog) _places.AddRange(Gog.Places(File.ReadAllBytes(Path.Combine(_data, Stores.RecordName(_info.AppId))), _info.AppId));
                 else if (_files) _places.AddRange(Steam.FindLibraries(new string[0], x => { }));
                 else foreach (DriveInfo d in DriveInfo.GetDrives())
                 {
                     try { if (d.DriveType == DriveType.Fixed && d.IsReady) _places.Add(d.Name); }
                     catch (Exception) { }
                 }
-                if (!_epic) _places.Sort((a, b) => DiscSet.Free(b).CompareTo(DiscSet.Free(a)));
-                foreach (string f in _places) _drive.Items.Add((_files && !_epic ? Path.GetDirectoryName(f) : f) + "   " + Size_(Math.Max(0, DiscSet.Free(f))) + " free");
+                if (!_epic && !_gog) _places.Sort((a, b) => DiscSet.Free(b).CompareTo(DiscSet.Free(a)));
+                foreach (string f in _places) _drive.Items.Add((_files && !_epic && !_gog ? Path.GetDirectoryName(f) : f) + "   " + Size_(Math.Max(0, DiscSet.Free(f))) + " free");
                 if (_places.Count > 0) _drive.SelectedIndex = 0;
                 t.Controls.Add(_drive);
                 _bar.Dock = DockStyle.Top;
@@ -260,8 +304,10 @@ namespace ShelfPress
             buttons.Controls.Add(_go);
             buttons.Controls.Add(_saveButton);
             buttons.Controls.Add(_close);
+            if (SetupLook.MusicFile(_data) != null) buttons.Controls.Add(MuteButton(_music));
             t.Controls.Add(buttons);
             Controls.Add(t);
+            t.BringToFront();
 
             _watch.Tick += (s, e) => CheckInstalled();
             Shown += (s, e) => Begin();
@@ -269,6 +315,16 @@ namespace ShelfPress
         }
 
         static string Size_(long n) { return ShelfPress.Text.Size(n); }
+
+        readonly Music _music = new Music();
+
+        public static Button MuteButton(Music m)
+        {
+            Button b = null;
+            b = Theme.Button("Music off", false, (s, e) => { m.Mute(!m.Muted); b.Text = m.Muted ? "Music on" : "Music off"; });
+            b.Margin = new Padding(24, b.Margin.Top, 0, b.Margin.Bottom);
+            return b;
+        }
 
         Image LoadArt()
         {
@@ -290,7 +346,7 @@ namespace ShelfPress
                 _go.Text = "Get Epic";
                 return;
             }
-            if (!_epic && Steam.InstallPath() == null)
+            if (!_epic && !_gog && Steam.InstallPath() == null)
             {
                 _step = Step.NoSteam;
                 _state.Text = "Steam isn't installed on this PC. Install it and sign in, then run Setup again.";
@@ -304,7 +360,8 @@ namespace ShelfPress
                 if (_saves != null) { _saves.Visible = false; _saveButton.Visible = true; }
                 return;
             }
-            if (_epic) _state.Text = "The Epic launcher has to be closed for the last step. Setup tells you when.";
+            if (_gog) _state.Text = "GOG games have no DRM, so this needs no launcher or internet. Windows asks once to add the game to the registry for GOG Galaxy.";
+            else if (_epic) _state.Text = "The Epic launcher has to be closed for the last step. Setup tells you when.";
             else _state.Text = Steam.IsRunning()
                 ? "Steam has to restart to install the game. Quit any Steam game you have open first."
                 : _files ? "Steam will open when the game is installed." : "Steam will open and ask where to install the game.";
@@ -313,6 +370,7 @@ namespace ShelfPress
         bool IsInstalled()
         {
             if (_epic) return Epic.IsInstalled(_info.AppId);
+            if (_gog) return Gog.IsInstalled(_info.AppId);
             foreach (string lib in Steam.FindLibraries(new string[0], s => { }))
             {
                 try
@@ -346,7 +404,7 @@ namespace ShelfPress
 
         async Task OnlySaves()
         {
-            bool steam = _epic ? Epic.IsRunning() : Steam.IsRunning();
+            bool steam = _gog ? false : _epic ? Epic.IsRunning() : Steam.IsRunning();
             if (steam && !_epic && !Ask("Steam has to restart to restore the saves. Quit any Steam game first.\n\nCarry on?")) return;
             _go.Enabled = _saveButton.Enabled = false;
             _cancel = new CancellationTokenSource();
@@ -356,7 +414,7 @@ namespace ShelfPress
             {
                 await Task.Run(() =>
                 {
-                    if (_epic) DiscSet.CloseEpic(this, token); else DiscSet.CloseSteam(this, token);
+                    if (_epic) DiscSet.CloseEpic(this, token); else if (!_gog) DiscSet.CloseSteam(this, token);
                     result = DiscSet.RestoreSaves(this, _data, _info.AppId, _info.Name);
                     if (steam && _epic) Epic.Start();
                     else if (steam) Steam.Start("steam://nav/games/details/" + _info.AppId);
@@ -378,6 +436,11 @@ namespace ShelfPress
                 {
                     using (Process.Start(new ProcessStartInfo(_epic ? "https://store.epicgames.com/download" : "https://store.steampowered.com/about/") { UseShellExecute = true })) { }
                     return;
+                }
+                if (_step == Step.Done && _gog)
+                {
+                    if (_gogDir != null) Gog.PlayAt(_gogDir, _info.AppId); else Gog.Play(_info.AppId);
+                    Close(); return;
                 }
                 if (_step == Step.Done && _epic) { Epic.Play(File.ReadAllBytes(Path.Combine(_data, Stores.RecordName(_info.AppId))), _info.AppId); Close(); return; }
                 if (_step == Step.Done) { Steam.Start("steam://rungameid/" + _info.AppId); Close(); return; }
@@ -413,8 +476,10 @@ namespace ShelfPress
                             CloseSteam(token);
                             ins.Commit();
                             note = ins.Note;
+                            if (_gog) _gogDir = ins.GameDir;
                         }
                         if (saves) saved = DiscSet.RestoreSaves(this, _data, _info.AppId, _info.Name);
+                        if (_gog) return;
                         if (_epic) Epic.Start(); else Steam.Start("steam://nav/games/details/" + _info.AppId);
                         return;
                     }
@@ -441,6 +506,13 @@ namespace ShelfPress
             _go.Enabled = true;
             _drive.Enabled = _folder == null;
             if (ok && _saves != null) _saves.Enabled = _saves.Checked = false;      // done, so a retry doesn't ask again
+            if (ok && note != null && _gog)
+            {
+                // the game itself is installed and plays; only Galaxy's listing or the shortcuts are missing
+                Finish("The game is installed in " + _gogDir + "." + (saved == null ? "" : "\n" + saved));
+                Warn(note);
+                return;
+            }
             if (ok && note != null)
             {
                 _bar.Value = 100;
@@ -473,6 +545,7 @@ namespace ShelfPress
 
         void CloseSteam(CancellationToken token)
         {
+            if (_gog) { Ui(() => _state.Text = "Adding the game to the registry and the Start menu..."); return; }
             Ui(() => _state.Text = "Adding the game to " + Stores.Name(_info.AppId) + "...");
             if (_epic) DiscSet.CloseEpic(this, token); else DiscSet.CloseSteam(this, token);
         }

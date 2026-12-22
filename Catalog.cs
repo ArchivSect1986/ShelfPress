@@ -17,6 +17,15 @@ namespace ShelfPress
         public List<int> Discs { get; set; }
     }
 
+    // How far the art on a cover was moved (as a share of its panel) and how much it was zoomed.
+    public class ArtPos
+    {
+        public float X { get; set; }
+        public float Y { get; set; }
+        public float Zoom { get; set; }
+        public ArtPos() { Zoom = 1; }
+    }
+
     // One set of discs, or one USB copy.
     public class CatalogSet
     {
@@ -30,8 +39,9 @@ namespace ShelfPress
         public int Total { get; set; }
         public List<CatalogGame> Games { get; set; }
         public Dictionary<string, string> Checks { get; set; }      // disc number -> "2026-12-19 OK" or "2026-12-19 2 problems"
+        public Dictionary<string, ArtPos> Art { get; set; }       // where the art was moved on its covers: "front", "back", "disc"
 
-        public CatalogSet() { Games = new List<CatalogGame>(); Checks = new Dictionary<string, string>(); }
+        public CatalogSet() { Games = new List<CatalogGame>(); Checks = new Dictionary<string, string>(); Art = new Dictionary<string, ArtPos>(); }
 
         public string CheckText { get { return CheckFor(Enumerable.Range(1, Total).ToList()); } }
 
@@ -71,7 +81,7 @@ namespace ShelfPress
                 try
                 {
                     byte[] rec = read(Stores.RecordName(g.AppId));
-                    if (rec != null) g.Version = Stores.IsEpic(g.AppId) ? Epic.RecordVersion(rec, g.AppId) : Steam.ReadManifest(rec).BuildId;
+                    if (rec != null) g.Version = Stores.RecordVersion(rec, g.AppId);
                 }
                 catch (Exception) { }
             }

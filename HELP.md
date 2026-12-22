@@ -2,7 +2,7 @@
 
 ## Make a disc
 
-1. Check **Steam games are in** (`steamapps\common` in your Steam library) and pick where to save the ISOs. Epic games are found by themselves.
+1. Check **Steam games are in** (`steamapps\common` in your Steam library) and pick where to save the ISOs. Epic and GOG games are found by themselves, wherever they are installed. **Epic games are in** fills itself in with Epic's install folder; any game folder there that the Epic Games Launcher no longer lists (for example after reinstalling Windows) shows as "Not in Epic's list". Install or locate it in the launcher first, then click **Rescan**.
 2. Tick the games, choose the disc type and press **Make ISOs**.
 3. Burn them.
 
@@ -16,9 +16,39 @@ Tick two or more games (search for "lego", then **Tick all / none**) and choose 
 
 ShelfPress reads the list kept by the new Epic Games Launcher (released in October 2026). The old launcher is not supported, and Unreal Engine itself is left out.
 
-Setup copies the game to the folder you pick and adds it to Epic's list. Epic has to be closed for that last step: right-click its icon by the clock and choose Exit. Closing the window is not enough.
+Setup copies the game to the folder you pick and adds it to Epic's list. Epic has to be closed for that last step: right-click its icon by the clock and choose Exit. Closing the window is not enough. Or press **Close Epic for me** and Setup ends the launcher itself, like End task in Task Manager (anything Epic is downloading at that moment stops).
 
 Epic does not document this list and could change it. If ShelfPress does not recognize it, it leaves it alone and tells you what to do: press **Install** on the game in the launcher and choose the same folder. Epic then finds the files. A copy of the list from before the change is kept next to it as `installations.jsonl.shelfpress`.
+
+## GOG games
+
+GOG games are found by themselves: ShelfPress reads the list the GOG offline installers and GOG Galaxy keep in the registry, and also looks in Galaxy's game folder. Add-ons (DLC) installed into the game's folder go on the disc with it. GOG games can't go in a collection yet, so make them on their own discs.
+
+GOG games have no DRM, so Setup needs no launcher, account or internet. It copies the game to the folder you pick (where it was before, if that drive is there), adds it back to the registry with the new folder, and makes Start menu and desktop shortcuts. Writing to the registry needs administrator rights, so Windows asks once. If you say no, the game still plays from its folder; to add it to GOG Galaxy, use **Add games > Scan and import folders** in Galaxy.
+
+The pictures come from the `webcache.zip` the GOG installer leaves in the game folder (the background), and **Find art online** gets the box art from GOG.
+
+## Setup look
+
+Setup shows the game's big background picture across the top with its logo on it, taken from the artwork Steam or Epic already keeps on your PC. Click **Setup look...** to use one picture of your own instead, or to add music (MP3 or WAV, up to 30 MB) that plays while Setup is open. Setup has a **Music off** button. Your choice is used for every set you make after that, until you change it.
+
+## Case covers
+
+Tick the games of a set (or click one game) and click **Make cover...** to make a printable cover for it. If that set is in the catalog, the cover uses its real disc count and date. The choices are: for a DVD case (273 x 183 mm), a Blu-ray case (267 x 149 mm), a CD jewel case (a 120 x 120 mm front and a 150 x 118 mm back), or a 120 mm label for each disc. The front uses the game's cover art, or a collage for a collection. The spine has the title, and the back lists the discs, the games and what is needed to install them.
+
+To place the art yourself, drag it in the preview, and scroll the mouse wheel over it to zoom (zoom in first to move a picture that already fits the width). The front, the back and the disc label art each move on their own, **Reset art** puts them back, and the positions are remembered for sets in the catalog. Save it as a picture or print it straight away. Print at 100% (actual size), cut along the corner marks and fold at the dashed marks. A DVD cover needs A4 or Legal paper; on Letter paper the edges may be cut off. Disc labels have guide circles for printable discs (23 mm hub) and sticky labels (41 mm hole). The art comes from the Steam and Epic artwork on your PC, so a set whose games aren't installed gets a plain blue cover with its title.
+
+**Find art online** downloads better art for the games on the cover: the box art, the wide background and the game's logo (the logo becomes the name on the disc). Steam games get Steam's own store art, with no account needed. For more choices, and for Epic and GOG games, make a free account at [steamgriddb.com](https://www.steamgriddb.com), copy your API key from your profile (Preferences > API), and paste it under **SteamGridDB key...**. Downloaded art is kept in `%AppData%\ShelfPress\Art` and is also used for the Setup look on the next discs you make. Delete a game's folder there to go back to the art on your PC.
+
+Tick **Retail box and disc art (LaunchBox)** to use scans of the game's real retail box and disc from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com), a free community database. The box scan fills the whole front (it already has the game's own logos), and the disc scan becomes the disc label. The first time, Find art online downloads LaunchBox's whole database file and keeps a small index of the PC games in `%AppData%\ShelfPress\LaunchBox`; it's refreshed when it's more than a month old. Games that were only ever sold digitally usually have no box or disc scans, so those keep the ShelfPress design.
+
+## Burn the discs
+
+When a set of ISOs is ready, ShelfPress asks whether to burn it now. You can also click **Burn...** and pick any ISO of a set; the other discs of the set are found by themselves.
+
+Pick the drive and click **Burn**. ShelfPress asks for a blank disc each time, says which size it needs, and pushes out a disc that is already used or too small. With **Check each disc after burning** ticked, the drive opens and closes once after each disc so Windows can see what is on it, and the disc is then read back and compared with its checksums. The result goes into the catalog. If your drive can't close its tray by itself (a laptop or slot drive), push the disc back in when ShelfPress asks.
+
+Burning uses the disc burning built into Windows, so nothing else has to be installed. Don't stop a burn halfway: that disc can't be used afterwards.
 
 ## Copy to a USB stick
 
@@ -57,6 +87,8 @@ The catalog is kept in `%AppData%\ShelfPress\catalog.json`, with the version bef
 Discs made from a Steam backup hold `sku.sis`, `.csd` and `.csm` files instead, and Steam does that install itself.
 
 ## Installing
+
+Put in Disc 1 and choose **Run Setup.exe** if Windows offers it. Many Windows 11 PCs only offer "Open folder to view files", even for retail game discs. Then open the disc in File Explorer and double-click `Setup.exe`.
 
 Setup copies the game into a Steam library, checks it, asks for the next disc when needed, then restarts Steam. The game still needs Steam and the account that owns it.
 

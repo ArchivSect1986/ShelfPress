@@ -26,6 +26,7 @@ namespace ShelfPress
         readonly ComboBox _media = new ComboBox();
         readonly TextBox _src = new TextBox();
         readonly TextBox _lib = new TextBox();
+        readonly TextBox _epic = new TextBox();
         readonly CheckBox _verify = new CheckBox();
         readonly CheckBox _saves = new CheckBox();
         int _scanId;
@@ -157,13 +158,14 @@ namespace ShelfPress
 
         Control BuildOptions()
         {
-            var t = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 4, Margin = new Padding(0, 10, 0, 0) };
+            var t = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 5, Margin = new Padding(0, 10, 0, 0) };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             AddFolderRow(t, 0, "Steam games are in", _lib, _set.GamesFolder, "Pick steamapps\\common in your Steam library", Rescan);
-            AddFolderRow(t, 1, "Steam backups (optional)", _src, _set.BackupFolder, "Which folder holds your Steam backups?", Rescan);
-            AddFolderRow(t, 2, "Save ISOs to", _out, _set.OutputFolder, "Where should the ISOs go?", null);
+            AddFolderRow(t, 1, "Epic games are in", _epic, _set.EpicFolder, "Pick the folder your Epic games are installed in", Rescan);
+            AddFolderRow(t, 2, "Steam backups (optional)", _src, _set.BackupFolder, "Which folder holds your Steam backups?", Rescan);
+            AddFolderRow(t, 3, "Save ISOs to", _out, _set.OutputFolder, "Where should the ISOs go?", null);
 
             var flow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
             flow.Controls.Add(Theme.Label("Disc type", Theme.Dim));
@@ -176,7 +178,11 @@ namespace ShelfPress
             StyleCheck(_saves, "Include save games", _set.IncludeSaves);
             flow.Controls.Add(_verify);
             flow.Controls.Add(_saves);
-            t.Controls.Add(flow, 0, 3);
+            Button look = Theme.Button("Setup look...", false, (s, e) => ChooseLook());
+            look.Margin = new Padding(0, 0, 16, 0);
+            flow.Controls.Add(look);
+            _lock.Add(look);
+            t.Controls.Add(flow, 0, 4);
             t.SetColumnSpan(flow, 3);
             _lock.AddRange(new Control[] { _media, _verify, _saves });
             return t;
@@ -212,10 +218,12 @@ namespace ShelfPress
             _pack = Theme.Button("Make ISOs", true, async (s, e) => await BuildChecked());
             Button check = Theme.Button("Check a disc...", false, async (s, e) => await CheckDisc());
             Button usb = Theme.Button("Copy to USB...", false, async (s, e) => await CopyToUsb());
+            Button burn = Theme.Button("Burn...", false, (s, e) => Burn(null));
+            Button cover = Theme.Button("Make cover...", false, (s, e) => MakeCover());
             Button all = Theme.Button("Tick all / none", false, (s, e) => TickAll());
             _stop = Theme.Button("Cancel", false, (s, e) => { if (_cancel != null) { _cancel.Cancel(); _stop.Enabled = false; } });
             _stop.Enabled = false;
-            flow.Controls.AddRange(new Control[] { _pack, usb, all, check, _stop });
+            flow.Controls.AddRange(new Control[] { _pack, usb, burn, cover, all, check, _stop });
             t.Controls.Add(flow, 0, 0);
             _state.AutoEllipsis = true;
             _state.AutoSize = false;
@@ -225,7 +233,7 @@ namespace ShelfPress
             t.Controls.Add(_state, 1, 0);
             _summary.Margin = new Padding(0, 4, 0, 4);
             t.Controls.Add(_summary, 2, 0);
-            _lock.AddRange(new Control[] { _pack, usb, all, check });
+            _lock.AddRange(new Control[] { _pack, usb, burn, cover, all, check });
             return t;
         }
 
@@ -269,13 +277,24 @@ namespace ShelfPress
                     if (!x.Ready) x.Size = g.Size;
                 }
             }
-            _games.AddRange(Epic.Scan(Log));      // Epic's launcher says itself where its games are
+            List<Game> epic = Epic.Scan(Log);      // Epic's launcher says itself where its games are
+            _games.AddRange(epic);
+            if (_epic.Text.Trim() == "") _epic.Text = Epic.DefaultFolder();
+            string epicDir = _epic.Text.Trim();
+            if (epicDir != "" && !Directory.Exists(epicDir)) Log("The Epic games folder doesn't exist: " + epicDir);
+            List<Game> lost = Epic.NotListed(epicDir, epic.Select(g => g.EpicDir));
+            _games.AddRange(lost);
+            if (lost.Count > 0)
+                Log(lost.Count + (lost.Count == 1 ? " game folder" : " game folders") + " in " + epicDir + (lost.Count == 1 ? " isn't" : " aren't") +
+                    " in Epic's list, so ShelfPress can't archive " + (lost.Count == 1 ? "it" : "them") + ". Install or locate the game in the Epic Games Launcher first, then click Rescan.");
+            _games.AddRange(Gog.Scan(Log));      // GOG's offline installers and Galaxy list their games in the registry
             if (Epic.OldLauncherOnly) Log("Epic games: ShelfPress needs the new Epic Games Launcher. The old one isn't supported.");
             _games = _games.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             var ids = new HashSet<string>(_games.Where(g => g.CanMake).Select(Key));
             _checked.RemoveWhere(k => !ids.Contains(k));
             FillGrid();
-            Log("Found " + _games.Count(g => g.Installed) + " installed games (" + _games.Count(g => g.Installed && Stores.IsEpic(g.AppId)) + " from Epic) and " + backups.Count + (backups.Count == 1 ? " Steam backup." : " Steam backups."));
+            int found = _games.Count(g => g.Installed);
+            Log("Found " + found + (found == 1 ? " installed game (" : " installed games (") + _games.Count(g => g.Installed && Stores.IsEpic(g.AppId)) + " from Epic, " + _games.Count(g => g.Installed && Stores.IsGog(g.AppId)) + " from GOG) and " + backups.Count + (backups.Count == 1 ? " Steam backup." : " Steam backups."));
             SaveSettings();
             ScanSaves();
         }
@@ -545,6 +564,54 @@ namespace ShelfPress
             return _grid.SelectedRows.Count > 0 ? (Game)_grid.SelectedRows[0].Tag : null;
         }
 
+        // ------------------------------------------------------------ case covers
+
+        // The cover is for what is ticked, or else the game that is selected. A set already in the catalog gives
+        // the real disc count and date; otherwise the cover is made from the games as they are on this PC.
+        void MakeCover()
+        {
+            List<Game> games = Ticked().Where(g => g.Installed).ToList();
+            if (games.Count == 0) { Game c = Current(); if (c != null && c.Installed) games.Add(c); }
+            if (games.Count == 0) { Warn("Tick a game, or click one in the list, to make its cover."); return; }
+            var ids = new HashSet<string>(games.Select(g => g.AppId));
+            CatalogSet set = _cat.Sets.Where(x => x.Games.Count == ids.Count && x.Games.All(y => ids.Contains(y.AppId)))
+                                 .OrderByDescending(x => x.Made ?? "").FirstOrDefault();
+            if (set == null)
+            {
+                long cap = ((Media)_media.SelectedItem).Bytes, size = games.Sum(g => g.Size);
+                int total = cap <= 0 ? 1 : (int)Math.Max(1, (size + cap - 1) / cap);
+                set = new CatalogSet { Name = games.Count == 1 ? games[0].Name : "Game Collection", Made = DateTime.Now.ToString("yyyy-MM-dd"), Media = cap <= 0 ? "" : _media.SelectedItem.ToString(), Total = total };
+                foreach (Game g in games) set.Games.Add(new CatalogGame { AppId = g.AppId, Name = g.Name, Version = g.BuildId ?? "", Size = g.Size, Discs = Enumerable.Range(1, total).ToList() });
+                if (games.Count > 1)
+                {
+                    string name = Prompt("Name for the collection's cover:", "Game Collection");
+                    if (name == null) return;
+                    set.Name = name;
+                }
+            }
+            bool inCatalog = _cat.Sets.Contains(set);
+            using (var f = new CoverForm(set, inCatalog ? (Action)(() => { try { _cat.Save(); } catch (Exception ex) { Log("The catalog could not be saved: " + ex.Message); } }) : null)) f.ShowDialog(this);
+        }
+
+        string Prompt(string question, string value)
+        {
+            using (Form f = Theme.Dialog("Make cover", 420, 150))
+            {
+                var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(18) };
+                t.Controls.Add(Theme.Label(question, Theme.Ink));
+                var box = new TextBox { Text = value, Width = 380, BackColor = Theme.Field, ForeColor = Theme.Ink, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(0, 6, 0, 10) };
+                t.Controls.Add(box);
+                var bar = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+                Button ok = Theme.Button("OK", true, (s2, e2) => f.DialogResult = DialogResult.OK);
+                bar.Controls.Add(ok);
+                bar.Controls.Add(Theme.Button("Cancel", false, (s2, e2) => f.DialogResult = DialogResult.Cancel));
+                t.Controls.Add(bar);
+                f.Controls.Add(t);
+                f.AcceptButton = ok;
+                return f.ShowDialog(this) == DialogResult.OK && box.Text.Trim() != "" ? box.Text.Trim() : null;
+            }
+        }
+
         // ------------------------------------------------------------ making discs
 
         async Task BuildChecked()
@@ -618,6 +685,8 @@ namespace ShelfPress
         {
             List<Game> list = Ticked().Where(g => g.CanMake).GroupBy(g => g.AppId).Select(x => x.First()).ToList();
             List<Game> no = list.Where(g => !g.HasFiles).ToList();
+            List<Game> gog = list.Where(g => Stores.IsGog(g.AppId)).ToList();
+            if (gog.Count > 0) { Warn("GOG games can't go in a collection yet. Untick these and make them on their own discs:\n\n" + string.Join("\n", gog.Select(g => g.Name))); return; }
             if (no.Count > 0) { Warn("A collection needs the games installed. Untick these, or install them first:\n\n" + string.Join("\n", no.Select(g => g.Name))); return; }
             if (!Prepare(output, list)) return;
             string target = CollectionBuilder.TargetFolder(name, output, usb);
@@ -629,6 +698,7 @@ namespace ShelfPress
                 Output = output, DiscBytes = usb ? 0 : ((Media)_media.SelectedItem).Bytes, ToFolder = usb, Verify = _verify.Checked, Saves = _saves.Checked ? PackSaves : (Func<Game, byte[]>)null, Overwrite = overwrite,
                 SetupExe = Application.ExecutablePath, Banner = banner, Icon = icon
             };
+            SetupLook.FillMusic(opt, _set);
             Exception error = null;
             bool stopped = await Work(token =>
             {
@@ -642,6 +712,7 @@ namespace ShelfPress
             foreach (Game g in list) _checked.Remove(Key(g));
             FillGrid();
             _state.Text = "Finished. " + name + (usb ? " is copied. Eject the stick before you pull it out." : " is ready to burn.");
+            if (!usb && opt.Result != null && opt.Result.Output != null) OfferBurn(opt.Result.Output);
         }
 
         bool Prepare(string output, List<Game> list)
@@ -681,6 +752,7 @@ namespace ShelfPress
             Func<Game, byte[]> saves = _saves.Checked ? PackSaves : (Func<Game, byte[]>)null;
             string self = Application.ExecutablePath;
             int ok = 0, bad = 0;
+            var made = new List<string>();
             bool stopped = await Work(token =>
             {
                 for (int i = 0; i < list.Count; i++)
@@ -695,9 +767,12 @@ namespace ShelfPress
                             SetupExe = self
                         };
                         if (Stores.IsEpic(g.AppId)) EpicPictures(g, opt);
-                        else { opt.ArtFile = Steam.FindArt(g.AppId); opt.IconFile = Steam.FindIcon(g.AppId); }
+                        else if (Stores.IsGog(g.AppId)) GogPictures(g, opt);
+                        else { opt.ArtFile = Steam.FindArt(g.AppId); opt.IconFile = Steam.FindIcon(g.AppId); if (opt.IconFile == null) SteamIcon(g, opt); }
+                        try { SetupLook.Fill(opt, g, _set); } catch (Exception ex) { Log(g.Name + ": Setup's picture or music was left out. " + ex.Message); }
                         DiscBuilder.Build(g, opt, (what, p) => Progress(head + what, p), Log, token);
                         AddToCatalog(opt, media);
+                        if (opt.Result != null && opt.Result.Output != null) lock (made) made.Add(opt.Result.Output);
                         ok++;
                         Ui(() =>
                         {
@@ -712,12 +787,58 @@ namespace ShelfPress
             });
             _state.Text = (stopped ? "Cancelled. " : "Finished. ") + ok + (ok == 1 ? " game" : " games") + (usb ? " copied" : " ready to burn") +
                           (bad > 0 ? ", " + bad + " failed (see the log)" : "") + "." + (usb && ok > 0 ? " Eject the stick before you pull it out." : "");
+            if (!usb && !stopped && made.Count == 1) OfferBurn(made[0]);
+        }
+
+        // Right after a set is made: burn it now?
+        void OfferBurn(string folder)
+        {
+            string iso = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.iso").OrderBy(f => f).FirstOrDefault() : null;
+            if (iso == null || !new WindowsBurner().Available) return;
+            if (Ask("The ISOs are ready. Burn them now?")) Burn(iso);
+        }
+
+        void Burn(string iso)
+        {
+            var burner = new WindowsBurner();
+            if (!burner.Available) { Warn("Windows' disc burning isn't available on this PC."); return; }
+            if (iso == null)
+            {
+                using (var d = new OpenFileDialog { Title = "Pick an ISO of the set to burn (the other discs are found by themselves)", Filter = "Disc images (*.iso)|*.iso" })
+                {
+                    string start = _out.Text.Trim();
+                    if (Directory.Exists(start)) d.InitialDirectory = start;
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    iso = d.FileName;
+                }
+            }
+            string name;
+            List<BurnDisc> discs;
+            try { discs = BurnSet.Find(iso, out name); }
+            catch (Exception ex) { Warn("Can't read that ISO: " + ex.Message); return; }
+            string missing = BurnSet.Missing(discs);
+            if (missing != "" && !Ask(missing + "\n\nBurn the discs that are there anyway?")) return;
+            Log("Burning " + name + " (" + discs.Count + (discs.Count == 1 ? " disc)" : " discs)"));
+            using (var f = new BurnForm(burner, discs, name, (root, r) => Ui(() => { RememberCheck(root, r); Log(name + ": " + r.Name + (r.Problems.Count == 0 ? " burned and checked OK." : " has " + r.Problems.Count + " problems.")); })))
+                f.ShowDialog(this);
         }
 
         bool RoomOn(string root, long need)
         {
             long free = new DriveInfo(root).AvailableFreeSpace;
             return free >= need || Ask("This needs up to " + Text_(need) + " on " + root + " and it has " + Text_(free) + " free. Carry on anyway?");
+        }
+
+        // Not every Steam game has an icon file, so then the disc icon is cut from its cover, as for Epic games.
+        void SteamIcon(Game g, BuildOptions opt)
+        {
+            try
+            {
+                string tall = Steam.FindWideArt(g.AppId, false);
+                if (tall == null) { Log(g.Name + ": no icon or cover found, so the disc uses the ShelfPress icon."); return; }
+                using (var b = Banner.Make("", new List<string> { tall }, 256, 256, false)) opt.Icon = Banner.ToIcon(b);
+            }
+            catch (Exception ex) { Log(g.Name + ": the disc icon could not be made. " + ex.Message); }
         }
 
         // Epic only keeps covers, so the Setup picture and the disc icon are cut from those.
@@ -727,6 +848,16 @@ namespace ShelfPress
             if (wide == null) return;
             using (var b = Banner.Make("", new List<string> { wide }, 920, 430, false)) opt.Art = Banner.ToJpeg(b, 920);
             using (var b = Banner.Make("", new List<string> { tall }, 256, 256, false)) opt.Icon = Banner.ToIcon(b);
+        }
+
+        // GOG: the background from the game's webcache.zip for the Setup picture, and the game's own icon for the disc.
+        static void GogPictures(Game g, BuildOptions opt)
+        {
+            string ico = Path.Combine(g.GogDir, "goggame-" + Gog.GogId(g.AppId) + ".ico");
+            if (File.Exists(ico)) opt.IconFile = ico;
+            string wide = Gog.Art(g.AppId, true) ?? ArtCache.Get(g.AppId, "hero");
+            if (wide == null) return;
+            try { using (var b = Banner.Make("", new List<string> { wide }, 920, 430, false)) opt.Art = Banner.ToJpeg(b, 920); } catch (Exception) { }
         }
 
         void ShowCatalog()
@@ -750,6 +881,18 @@ namespace ShelfPress
         }
 
         // A checked disc is remembered in the catalog, and added to it when it isn't there yet.
+        void ChooseLook()
+        {
+            using (var d = new SetupLookDialog(_set.SetupPicture, _set.SetupMusic))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                _set.SetupPicture = d.Picture;
+                _set.SetupMusic = d.MusicPath;
+                SaveSettings();
+                Log("Setup look: " + (d.Picture == "" ? "the game's own artwork" : Path.GetFileName(d.Picture)) + ", " + (d.MusicPath == "" ? "no music." : "music " + Path.GetFileName(d.MusicPath) + "."));
+            }
+        }
+
         void RememberCheck(string dir, CheckResult r)
         {
             try
@@ -843,6 +986,7 @@ namespace ShelfPress
             _set.OutputFolder = _out.Text.Trim();
             _set.Media = _media.SelectedIndex;
             _set.GamesFolder = _lib.Text.Trim();
+            _set.EpicFolder = _epic.Text.Trim();
             _set.BackupFolder = _src.Text.Trim();
             _set.Verify = _verify.Checked;
             _set.IncludeSaves = _saves.Checked;
