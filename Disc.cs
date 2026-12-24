@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -61,17 +61,60 @@ namespace ShelfPress
         public long Bytes;
         public override string ToString() { return Name; }
 
-        // Largest image that still fits a disc formatted with the usual defaults (BD-R spare area included).
-        public static readonly Media[] All =
+        // The real size of each disc in 2 KB sectors, as TargetFill Pro and ArchivSector-OD use them: for DVD the smaller of
+        // + and -, so an image fits both, and for Blu-ray the whole disc with no spare area. ShelfPress's Burn writes these
+        // itself with ArchivSector-OD's writer, as ImgBurn can. The choice is saved by name, so the order can change.
+        public static readonly Media[] All = Features.OwnBurner ? Full : Features.RecoveryAndFill ? WithCd : Windows;
+
+        // With ShelfPress's own burner (1.5 on): the whole disc.
+        static Media[] Full
         {
-            new Media { Name = "One ISO, any size", Bytes = 0 },
-            new Media { Name = "DVD 4.7 GB", Bytes = 4700000000 },
-            new Media { Name = "DVD DL 8.5 GB", Bytes = 8540000000 },
-            new Media { Name = "BD-R 25 GB", Bytes = 24200000000 },
-            new Media { Name = "BD-R DL 50 GB", Bytes = 48400000000 },
-            new Media { Name = "BD-R XL 100 GB", Bytes = 96800000000 },
-            new Media { Name = "BD-R XL 128 GB", Bytes = 123600000000 }
-        };
+            get
+            {
+                return new[]
+                {
+                    new Media { Name = "One ISO, any size", Bytes = 0 },
+                    new Media { Name = "CD-R 700 MB", Bytes = 736960512 },
+                    new Media { Name = "DVD 4.7 GB", Bytes = 4700372992 },
+                    new Media { Name = "DVD DL 8.5 GB", Bytes = 8543666176 },
+                    new Media { Name = "BD-R 25 GB", Bytes = 25025314816 },
+                    new Media { Name = "BD-R DL 50 GB", Bytes = 50050629632 },
+                    new Media { Name = "BD-R XL 100 GB", Bytes = 100103356416 },
+                    new Media { Name = "BD-R XL 128 GB", Bytes = 128001769472 }
+                };
+            }
+        }
+
+        // Burning with Windows (before 1.5): Windows keeps spare room on a Blu-ray, so these are 1.2's sizes.
+        static Media[] Windows
+        {
+            get
+            {
+                return new[]
+                {
+                    new Media { Name = "One ISO, any size", Bytes = 0 },
+                    new Media { Name = "DVD 4.7 GB", Bytes = 4700000000 },
+                    new Media { Name = "DVD DL 8.5 GB", Bytes = 8540000000 },
+                    new Media { Name = "BD-R 25 GB", Bytes = 24200000000 },
+                    new Media { Name = "BD-R DL 50 GB", Bytes = 48400000000 },
+                    new Media { Name = "BD-R XL 100 GB", Bytes = 96800000000 },
+                    new Media { Name = "BD-R XL 128 GB", Bytes = 123600000000 }
+                };
+            }
+        }
+
+        // 1.4: CD-Rs come with Fill each disc.
+        static Media[] WithCd { get { var l = new System.Collections.Generic.List<Media>(Windows); l.Insert(1, new Media { Name = "CD-R 700 MB", Bytes = 736960512 }); return l.ToArray(); } }
+
+        // The saved choice: by name from 1.3 on; before that it was the position in 1.2's list.
+        public static int IndexOf(string name, int oldIndex)
+        {
+            int i = Array.FindIndex(All, m => m.Name == name);
+            if (i >= 0) return i;
+            string[] old12 = { "One ISO, any size", "DVD 4.7 GB", "DVD DL 8.5 GB", "BD-R 25 GB", "BD-R DL 50 GB", "BD-R XL 100 GB", "BD-R XL 128 GB" };
+            if (oldIndex >= 0 && oldIndex < old12.Length) return Array.FindIndex(All, m => m.Name == old12[oldIndex]);
+            return 0;
+        }
     }
 
     public static class Hashing
@@ -130,6 +173,8 @@ namespace ShelfPress
         public string MusicExt = ".mp3";
         public CatalogSet Result;  // filled in by the builder, for the catalog
         public Func<Game, byte[]> Saves;   // the game's save files as a zip, or null
+        public int Recovery;       // percent of recovery data after each part, 0 for none
+        public bool Fill;          // fill every disc to the edge: extra recovery data on a disc with room, the rest blank padding
     }
 
     public static class DiscBuilder
@@ -137,9 +182,17 @@ namespace ShelfPress
         public const long Tail = 1000000;            // folder tables, disc.json and run-out
         const long MaxFile = 4294000000;      // ISO 9660 limit
 
+        // The rest of a disc as blank padding after the data, so the disc is written out to its edge.
+        public static void FillEnd(OpenDisc d, BuildOptions o)
+        {
+            if (o.DiscBytes <= 0) return;
+            long left = o.DiscBytes - Tail - d.Iso.Length - (4L << 20);
+            DiscSpanner.Pad(d.Iso, left, "end");
+        }
+
         public static string TargetFolder(Game g, string output, bool toFolder = false)
         {
-            return Path.Combine(output, Text.FileName(g.Name) + (toFolder ? " - Setup" : Stores.IsEpic(g.AppId) ? " (Epic)" : Stores.IsGog(g.AppId) ? " (GOG)" : " (" + g.AppId + ")"));
+            return Path.Combine(output, Text.FileName(g.Name) + (toFolder ? " - Setup" : Stores.IsEpic(g.AppId) ? " (Epic)" : Stores.IsGog(g.AppId) ? " (GOG)" : Stores.IsEa(g.AppId) ? " (EA)" : Stores.IsUbisoft(g.AppId) ? " (Ubisoft)" : " (" + g.AppId + ")"));
         }
 
         // Whole files only, biggest first into the first disc with room, so every disc holds complete Steam backup files.
@@ -295,7 +348,7 @@ namespace ShelfPress
                     else if (first.ContainsKey("game.ico")) d.Iso.Add("game.ico", first["game.ico"]);
                     return d;
                 };
-                var span = new DiscSpanner(newDisc, o.DiscBytes, g.AppId + ".tar");
+                var span = new DiscSpanner(newDisc, o.DiscBytes, g.AppId + ".tar", o.Recovery, o.Fill && !o.ToFolder, folder.TarSizeLimit);
                 folder.WriteTo(span, Hashing.Percent(size, p => progress("Writing", p)), cancel);
                 span.EndPart();
                 Stores.CheckUnchanged(g, manifest);
@@ -306,6 +359,7 @@ namespace ShelfPress
                 foreach (OpenDisc d in made)
                 {
                     d.Info.Total = total;
+                    if (o.Fill && !o.ToFolder) FillEnd(d, o);
                     d.Iso.Add("autorun.inf", AutoRun(g.Name, d.Info.Number, total, first.ContainsKey("game.ico")));
                     o.Result = CatalogSet.From(d.Info);
                     d.Info.Extras = d.Iso.Added.ToList();
@@ -385,6 +439,28 @@ namespace ShelfPress
                     "1. Copy every " + g.AppId + ".tar.001, .002 and so on from the Data folder" + (o.ToFolder ? "" : " of each disc") + " into one folder.",
                     "2. Open the .001 file with 7-Zip and extract the \"" + g.InstallDir + "\" folder to where you keep your Epic games.",
                     "3. In the Epic launcher, press Install on the game and choose that same place. It finds the files and checks them.", ""
+                });
+            }
+            else if (Stores.IsUbisoft(g.AppId))
+            {
+                text[0] = g.Name + "  (Ubisoft Connect)";
+                text[2] = "Run Setup.exe" + (o.ToFolder ? "" : " on Disc 1") + " to install. You need Ubisoft Connect and the Ubisoft account that owns the game.";
+                text.AddRange(new[]
+                {
+                    "1. Copy every " + g.AppId + ".tar.001, .002 and so on from the Data folder" + (o.ToFolder ? "" : " of each disc") + " into one folder.",
+                    "2. Open the .001 file with 7-Zip and extract the \"" + g.InstallDir + "\" folder to where you keep your Ubisoft games.",
+                    "3. In Ubisoft Connect, open the game's page and choose Locate installed game, then pick that folder. It checks the files.", ""
+                });
+            }
+            else if (Stores.IsEa(g.AppId))
+            {
+                text[0] = g.Name + "  (EA app)";
+                text[2] = "Run Setup.exe" + (o.ToFolder ? "" : " on Disc 1") + " to install. You need the EA app and the EA account that owns the game.";
+                text.AddRange(new[]
+                {
+                    "1. Copy every " + g.AppId + ".tar.001, .002 and so on from the Data folder" + (o.ToFolder ? "" : " of each disc") + " into one folder.",
+                    "2. Open the .001 file with 7-Zip and extract the \"" + g.InstallDir + "\" folder into your EA Games folder.",
+                    "3. In the EA app, press Download on the game and pick that EA Games folder. It checks the files and finishes in seconds.", ""
                 });
             }
             else if (Stores.IsGog(g.AppId))

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -26,8 +26,10 @@ namespace ShelfPress
         public string EpicDir, EpicId;      // Epic games: the game folder and the installation ID
         public bool NotListed;              // an Epic game folder that Epic's launcher doesn't list, so it can't be archived
         public string GogDir;               // GOG games: the game folder
+        public string EaDir;                // EA app games: the game folder
+        public string UbisoftDir;           // Ubisoft Connect games: the game folder
 
-        public string Folder { get { return EpicDir ?? GogDir ?? Path.Combine(SteamApps, "common", InstallDir); } }
+        public string Folder { get { return EpicDir ?? GogDir ?? EaDir ?? UbisoftDir ?? Path.Combine(SteamApps, "common", InstallDir); } }
 
         public bool Ready { get { return Backup != null && Backup.Problem == null; } }
 
@@ -490,10 +492,15 @@ namespace ShelfPress
         public string SetupPicture { get; set; }       // empty: the game's own artwork
         public string SetupMusic { get; set; }         // empty: no music
         public bool RetailArt { get; set; }            // covers use LaunchBox's retail box and disc scans when there are some
+        public string BackHidden { get; set; }         // parts left off the back cover, like "shots,rating" (see CoverMaker.Parts)
         public string GridKey { get; set; }            // the person's own free SteamGridDB API key, for art online
+        public bool NoUpdateCheck { get; set; }
+        public int Recovery { get; set; }              // percent of recovery data on new discs: 0, 5 or 10
+        public bool FillDiscs { get; set; }            // fill each disc to the edge (extra recovery data, then padding)        // true: don't look for a new version when ShelfPress starts
         public string BackupFolder { get; set; }
         public string OutputFolder { get; set; }
-        public int Media { get; set; }
+        public int Media { get; set; }                 // 1.2 and before: position in the disc list
+        public string MediaName { get; set; }          // from 1.3: the disc type by name
         public bool Verify { get; set; }
         public bool IncludeSaves { get; set; }
         public Dictionary<string, List<string>> SaveFolders { get; set; }      // app ID -> places the user added
@@ -510,6 +517,8 @@ namespace ShelfPress
             Media = 3;
             Verify = true;
             IncludeSaves = true;
+            Recovery = 5;
+            FillDiscs = true;
             SaveFolders = new Dictionary<string, List<string>>();
         }
 

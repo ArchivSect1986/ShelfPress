@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -15,6 +15,10 @@ namespace ShelfPress
         public string Version { get; set; }
         public long Size { get; set; }
         public List<int> Discs { get; set; }
+        public int Year { get; set; }          // release year from the Steam store, 0 when not known: puts a collection in order
+        public string Requirements { get; set; }   // a collection's games each keep their own, for the inside of the case
+        public string Description { get; set; }
+        public string Rating { get; set; }         // "ESRB: Rated M (Mature 17+)": a collection's badge shows the highest of its games
     }
 
     // How far the art on a cover was moved (as a share of its panel) and how much it was zoomed.
@@ -35,6 +39,16 @@ namespace ShelfPress
         public string Media { get; set; }
         public string KeptIn { get; set; }
         public string Notes { get; set; }
+        public string Requirements { get; set; }   // minimum system requirements for the back cover: "OS: Windows 7" lines
+        public string Description { get; set; }    // the store's short description, for the back cover
+        public string Credits { get; set; }        // "Developer  ·  Publisher  ·  2010"
+        public string Features { get; set; }       // "Single-player  ·  Controller support  ·  Achievements"
+        public string Genres { get; set; }
+        public string Rating { get; set; }         // "ESRB: Rated M (Mature 17+)"
+        public string Languages { get; set; }
+        public bool RequirementsLooked { get; set; }
+        public bool Ordered { get; set; }          // the person put the collection's games in their own order
+        public bool YearsLooked { get; set; }      // release years looked up once already   // looked up once already (found or not), so opening the cover again doesn't ask the store again
         public string Output { get; set; }         // where the ISOs or the copy were written
         public int Total { get; set; }
         public List<CatalogGame> Games { get; set; }

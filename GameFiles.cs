@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -223,15 +223,26 @@ namespace ShelfPress
         readonly Func<int, OpenDisc> _newDisc;
         readonly long _limit;
         readonly string _name;
+        readonly int _recovery;        // percent of repair data per part, 0 for none
+        readonly bool _fill;           // fill the last disc: more recovery data, then blank padding before and after the data
+        readonly long _total;          // the most the game can come to, for working out what is left (0 = unknown)
+        int _pct;                      // recovery percent for the parts being written now
+        long _written;
         int _count;
         long _left;
+        public const int MaxFillPercent = 25;
         SHA256 _sha;
+        RecoveryEncoder _rec;
+        string _partName;
 
-        public DiscSpanner(Func<int, OpenDisc> newDisc, long limit, string name)
+        public DiscSpanner(Func<int, OpenDisc> newDisc, long limit, string name, int recovery = 0, bool fill = false, long total = 0)
         {
             _newDisc = newDisc;
             _limit = limit;
             _name = name;
+            _recovery = _pct = recovery;
+            _fill = fill && limit > 0 && total > 0;
+            _total = total;
             Discs.Add(newDisc(1));
         }
 
@@ -247,7 +258,9 @@ namespace ShelfPress
                 int n = (int)Math.Min(count, _left);
                 Last.Iso.Write(b, off, n);
                 _sha.TransformBlock(b, off, n, null, 0);
+                if (_rec != null) _rec.Write(b, off, n);
                 _left -= n;
+                _written += n;
                 off += n;
                 count -= n;
             }
@@ -256,13 +269,16 @@ namespace ShelfPress
         void NextPart()
         {
             EndPart();
-            if (Room <= 0) Discs.Add(_newDisc(Discs.Count + 1));
-            if (Room <= 0) throw new IOException("The disc type is too small.");
-            _left = Math.Min(Room, MaxPart);
+            if (_count == 0) StartDisc();
+            if (Usable <= 0) { Discs.Add(_newDisc(Discs.Count + 1)); StartDisc(); }
+            if (Usable <= 0) throw new IOException("The disc type is too small.");
+            _left = Usable;
             string name = _name + "." + (++_count).ToString("000");
             Last.Entries.Add(Last.Iso.Begin("Data/" + name));
             Last.Info.Files.Add(new DiscFile { Name = name });
             _sha = SHA256.Create();
+            _partName = name;
+            if (_pct > 0) _rec = new RecoveryEncoder(_left, _pct);
         }
 
         public void EndPart()
@@ -275,19 +291,81 @@ namespace ShelfPress
             _sha.Dispose();
             _sha = null;
             Last.Iso.End();
+            if (_rec != null)
+            {
+                // the part's repair blocks, right after it on the same disc
+                byte[] rec = _rec.Finish();
+                _rec = null;
+                Last.Iso.Add("Data/" + Recovery.RecName(_partName), rec);
+            }
+        }
+
+        // When a disc starts: if the rest of the game fits on it with room to spare, this is the last disc. Then the spare
+        // room is used the way TargetFill Pro uses it: first for more recovery data (up to 25%, only when recovery data is
+        // on at all), and what is still left becomes blank padding, half here before the data and half after it (the
+        // builder adds that), so the data sits in the middle of the disc, away from the edges where discs wear first.
+        void StartDisc()
+        {
+            if (!_fill) return;
+            long room = Room, rest = Math.Max(0, _total - _written);
+            if (rest == 0 || Recovery.WithRecovery(rest, MaxPart, _recovery) > room) return;     // not the last disc
+            for (int p = MaxFillPercent; p > _recovery; p--)
+                if (Recovery.WithRecovery(rest, MaxPart, p) + Slack <= room) { _pct = p; break; }
+            long spare = room - Recovery.WithRecovery(rest, MaxPart, _pct) - Slack;
+            Pad(Last.Iso, spare / 2, "start");
+        }
+
+        // Room kept free on the last disc for rounding and the files written at the end.
+        const long Slack = 8L << 20;
+
+        // Blank padding in pieces of at most 2 GB (an ISO file can't pass 4 GB).
+        public static void Pad(DiscWriter w, long bytes, string where)
+        {
+            bytes = bytes / IsoWriter.Sector * IsoWriter.Sector;
+            if (bytes < (1L << 20)) return;
+            int n = 0;
+            for (long left = bytes; left > 0; left -= MaxPart)
+                w.AddPadding("padding_" + where + "_" + (++n).ToString("00") + ".bin", Math.Min(left, MaxPart));
+        }
+
+        public int PercentUsed { get { return _pct; } }
+
+        // The next part's size: what's left on the disc, less room for its recovery data.
+        long Usable
+        {
+            get
+            {
+                long room = Room;
+                if (room <= 0) return 0;
+                return _pct > 0 ? Recovery.PartFor(room, MaxPart, _pct) : Math.Min(room, MaxPart);
+            }
         }
     }
 
     // The parts of every disc as one stream. Each part is checked against its SHA-256 as it goes by.
+    // A part with recovery data (a .rec file next to it) is read a block at a time and every block is checked before it is
+    // handed on, so nothing damaged reaches the game folder; the first bad block repairs the whole part into a temp file.
     public class DiscSetStream : OneWayStream
     {
         readonly Func<int, KeyValuePair<string, DiscInfo>> _getDisc;
         KeyValuePair<string, DiscInfo> _disc;
         int _number, _index, _total = 1;
-        FileStream _part;
+        Stream _part;
         SHA256 _sha;
+        RecoveryLayout _rec;
+        string _partPath, _repaired;
+        byte[] _block;
+        int _blockNo, _blockLen, _blockAt;
+        System.Threading.CancellationToken _cancel;
 
-        public DiscSetStream(Func<int, KeyValuePair<string, DiscInfo>> getDisc) { _getDisc = getDisc; }
+        public int Repaired;           // blocks rebuilt from recovery data so far
+        public Action<string> Status;  // "Repairing Disc 1..." while a part is being repaired
+
+        public DiscSetStream(Func<int, KeyValuePair<string, DiscInfo>> getDisc, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
+        {
+            _getDisc = getDisc;
+            _cancel = cancel;
+        }
         public override bool CanRead { get { return true; } }
 
         public override int Read(byte[] buffer, int offset, int count)
@@ -304,13 +382,27 @@ namespace ShelfPress
                         _index = 0;
                     }
                     string f = Path.Combine(_disc.Key, "Data", _disc.Value.Files[_index].Name);
+                    _partPath = f;
+                    _rec = null;
+                    string recFile = Recovery.RecName(f);
+                    if (File.Exists(recFile))
+                        try { _rec = Recovery.Load(recFile); _block = _block ?? new byte[RecoveryLayout.Block]; _blockNo = 0; _blockLen = _blockAt = 0; }
+                        catch (Exception) { _rec = null; }      // damaged recovery data: read the part the plain way
                     try { _part = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan); }
-                    catch (IOException ex) { throw Bad(ex.Message); }
+                    catch (IOException ex)
+                    {
+                        if (_rec == null) throw Bad(ex.Message);
+                        _part = RepairPart();
+                    }
                     _sha = SHA256.Create();
                 }
                 int n;
-                try { n = _part.Read(buffer, offset, count); }
-                catch (IOException ex) { throw Bad(ex.Message); }
+                if (_rec != null) n = ReadChecked(buffer, offset, count);
+                else
+                {
+                    try { n = _part.Read(buffer, offset, count); }
+                    catch (IOException ex) { throw Bad(ex.Message); }
+                }
                 if (n > 0) { _sha.TransformBlock(buffer, offset, n, null, 0); return n; }
                 _sha.TransformFinalBlock(new byte[0], 0, 0);
                 bool ok = Hashing.Hex(_sha.Hash) == _disc.Value.Files[_index].Sha256;
@@ -322,12 +414,65 @@ namespace ShelfPress
 
         Exception Bad(string why) { return new InvalidDataException("Disc " + _number + " is damaged or could not be read: " + why); }
 
+        // From the current checked block, reading and checking the next one when it runs out.
+        int ReadChecked(byte[] buffer, int offset, int count)
+        {
+            if (_blockAt == _blockLen)
+            {
+                if ((long)_blockNo * RecoveryLayout.Block >= _rec.Size) return 0;
+                if (!NextBlock())
+                {
+                    // bad block: repair the whole part once, then carry on from the repaired copy
+                    if (_repaired != null) throw Bad(_disc.Value.Files[_index].Name + " couldn't be repaired.");
+                    _part.Dispose();
+                    _part = RepairPart();
+                    if (!NextBlock()) throw Bad(_disc.Value.Files[_index].Name + " couldn't be repaired.");
+                }
+            }
+            int n = Math.Min(count, _blockLen - _blockAt);
+            Buffer.BlockCopy(_block, _blockAt, buffer, offset, n);
+            _blockAt += n;
+            return n;
+        }
+
+        bool NextBlock()
+        {
+            long at = (long)_blockNo * RecoveryLayout.Block;
+            int want = (int)Math.Min(RecoveryLayout.Block, _rec.Size - at), got = 0;
+            try
+            {
+                _part.Position = at;
+                while (got < want) { int n = _part.Read(_block, got, want - got); if (n <= 0) break; got += n; }
+            }
+            catch (IOException) { return false; }
+            if (got < want) return false;
+            Array.Clear(_block, got, _block.Length - got);
+            if (!RecoveryLayout.Md5(_block).SequenceEqual(_rec.DataHash[_blockNo])) return false;
+            _blockLen = want;
+            _blockAt = 0;
+            _blockNo++;
+            return true;
+        }
+
+        Stream RepairPart()
+        {
+            if (Status != null) Status("Disc " + _number + " has damaged spots. Repairing them from its recovery data...");
+            _repaired = Path.Combine(Path.GetTempPath(), "ShelfPress_repair_" + Guid.NewGuid().ToString("N") + ".part");
+            int fixedBlocks;
+            try { fixedBlocks = Recovery.Repair(_partPath, Recovery.RecName(_partPath), _repaired, _cancel); }
+            catch (InvalidDataException ex) { throw Bad(ex.Message); }
+            Repaired += fixedBlocks;
+            return new FileStream(_repaired, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.DeleteOnClose);
+        }
+
         void ClosePart()
         {
             if (_part != null) _part.Dispose();
             if (_sha != null) _sha.Dispose();
             _part = null;
             _sha = null;
+            _rec = null;
+            if (_repaired != null) { try { File.Delete(_repaired); } catch (Exception) { } _repaired = null; }
         }
 
         protected override void Dispose(bool disposing) { ClosePart(); base.Dispose(disposing); }
@@ -398,7 +543,7 @@ namespace ShelfPress
     public class GameInstaller : IDisposable
     {
         readonly DiscInfo _info;
-        readonly bool _epic, _gog;
+        readonly bool _epic, _gog, _ea, _ubi;
         readonly byte[] _record;
         readonly string _tmp, _gameDir, _manifestTarget;
 
@@ -411,9 +556,11 @@ namespace ShelfPress
             _info = info;
             _epic = Stores.IsEpic(info.AppId);
             _gog = Stores.IsGog(info.AppId);
+            _ea = Stores.IsEa(info.AppId);
+            _ubi = Stores.IsUbisoft(info.AppId);
             _record = File.ReadAllBytes(Path.Combine(dataDir, Stores.RecordName(info.AppId)));
             _tmp = Path.Combine(place, "ShelfPress_install_" + info.AppId);
-            _gameDir = _epic || _gog ? Path.Combine(place, info.InstallDir) : Path.Combine(place, "common", info.InstallDir);
+            _gameDir = _epic || _gog || _ea || _ubi ? Path.Combine(place, info.InstallDir) : Path.Combine(place, "common", info.InstallDir);
             _manifestTarget = Path.Combine(place, Stores.RecordName(info.AppId));
         }
 
@@ -423,6 +570,16 @@ namespace ShelfPress
             {
                 Epic.CheckRecord(_record, _info.AppId);
                 if (Epic.IsInstalled(_info.AppId)) throw new IOException("Epic already lists this game as installed.");
+            }
+            else if (_ubi)
+            {
+                Ubisoft.CheckRecord(_record, _info.AppId);
+                if (Ubisoft.IsInstalled(_info.AppId)) throw new IOException("Ubisoft Connect already has this game installed in " + Ubisoft.InstalledDir(_info.AppId));
+            }
+            else if (_ea)
+            {
+                Ea.CheckRecord(_record, _info.AppId);
+                if (Ea.IsInstalled(_info.AppId)) throw new IOException("This game is already installed in " + Ea.InstalledDir(_info.AppId));
             }
             else if (_gog)
             {
@@ -447,7 +604,8 @@ namespace ShelfPress
             Directory.CreateDirectory(_tmp);
             long done = 0;
             Action<int> count = Hashing.Percent(_info.Size, percent);
-            using (var s = new DiscSetStream(getDisc))
+            using (var s = new DiscSetStream(getDisc, cancel) { Status = Status })
+            {
                 Tar.Read(s,
                     item =>
                     {
@@ -458,6 +616,8 @@ namespace ShelfPress
                     },
                     item => { if (!item.Dir) File.SetLastWriteTimeUtc(SafePath(item.Path), item.Time); },
                     n => { done += n; count(n); }, cancel);
+                Repaired = s.Repaired;
+            }
             if (done != _info.Size) throw new InvalidDataException("The copied game is not the right size.");
         }
 
@@ -473,7 +633,14 @@ namespace ShelfPress
         {
             Check();
             Directory.CreateDirectory(Path.GetDirectoryName(_gameDir));
-            Directory.Move(Path.Combine(_tmp, _info.InstallDir), _gameDir);
+            MoveIn(Path.Combine(_tmp, _info.InstallDir), _gameDir);
+            if (_ea) return;           // the EA app finishes it: Setup tells the person how
+            if (_ubi)
+            {
+                try { Note = Ubisoft.Register(_record, _info.AppId, _gameDir); }
+                catch (Exception ex) { Note = _info.Name + " is copied to " + _gameDir + ", but Ubisoft Connect couldn't be told about it: " + ex.Message; }
+                return;
+            }
             if (_gog)
             {
                 try { Note = Gog.Register(_record, _info.AppId, _gameDir); }
@@ -496,6 +663,56 @@ namespace ShelfPress
         }
 
         public string GameDir { get { return _gameDir; } }
+
+        // Renames the copied folder into place. Right after a big copy, a virus scanner is often still reading the new exe
+        // files, and while it has one open Windows refuses to rename the folder. So this waits and tries again for up to
+        // half a minute, and if the folder still can't be renamed it moves what's inside it one piece at a time, which
+        // only needs each piece to be free for a moment.
+        static void MoveIn(string from, string to)
+        {
+            for (int i = 0; ; i++)
+            {
+                try { Directory.Move(from, to); return; }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    if (Directory.Exists(to) && !Directory.Exists(from)) return;
+                    if (i >= 15) break;
+                    System.Threading.Thread.Sleep(2000);
+                }
+            }
+            MoveContents(from, to);
+            try { Directory.Delete(from, true); } catch (Exception) { }
+        }
+
+        static void MoveContents(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (string f in Directory.GetFiles(from))
+                Retry(() => File.Move(f, Path.Combine(to, Path.GetFileName(f))));
+            foreach (string d in Directory.GetDirectories(from))
+            {
+                string target = Path.Combine(to, Path.GetFileName(d));
+                bool moved = false;
+                try { if (!Directory.Exists(target)) { Directory.Move(d, target); moved = true; } }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+                if (!moved)
+                {
+                    MoveContents(d, target);
+                    try { Directory.Delete(d, true); } catch (Exception) { }
+                }
+            }
+        }
+
+        static void Retry(Action a)
+        {
+            for (int i = 0; ; i++)
+            {
+                try { a(); return; }
+                catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && i < 15) { System.Threading.Thread.Sleep(2000); }
+            }
+        }
+        public int Repaired;               // 1 MB blocks rebuilt from the discs' recovery data
+        public Action<string> Status;      // set to hear when a disc is being repaired
 
         public void Dispose() { DiscBuilder.TryDelete(_tmp); }
     }

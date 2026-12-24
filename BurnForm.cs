@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -20,8 +20,10 @@ namespace ShelfPress
         readonly DataGridView _grid = new DataGridView();
         readonly CheckBox _check = new CheckBox();
         readonly Label _state = Theme.Label("", Theme.Ink);
+        readonly Label _disc = Theme.Label("", Theme.Dim);
+        DiscWatcher _watch;
         readonly BlueBar _bar = new BlueBar();
-        readonly Button _go, _stop, _close;
+        readonly Button _go, _stop, _close, _erase;
         CancellationTokenSource _cancel;
         bool _burning, _closeAfter;
         List<BurnDrive> _drives = new List<BurnDrive>();
@@ -30,7 +32,7 @@ namespace ShelfPress
         {
             _burner = burner; _discs = discs; _name = name; _checked = checkedDisc;
             Text = "Burn " + name;
-            ClientSize = new Size(640, 470);
+            ClientSize = new Size(660, 500);
             BackColor = Theme.Back;
             ForeColor = Theme.Ink;
             Font = new Font("Segoe UI", 9F);
@@ -41,6 +43,7 @@ namespace ShelfPress
             MinimizeBox = MaximizeBox = ShowInTaskbar = false;
 
             var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(18) };
+            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -54,7 +57,15 @@ namespace ShelfPress
             _drive.BackColor = Theme.Field; _drive.ForeColor = Theme.Ink; _drive.Width = 380; _drive.Margin = new Padding(0, 2, 8, 0);
             top.Controls.Add(_drive);
             top.Controls.Add(Theme.Button("Refresh", false, (s, e) => FindDrives()));
+            _erase = Theme.Button("Erase disc...", false, (s, e) => EraseClicked());
+            top.Controls.Add(_erase);
+            _erase.Visible = _disc.Visible = Features.OwnBurner;      // erasing and the disc line come with the own burner (1.5)
             t.Controls.Add(top);
+            // what's in the drive: blank or not, write-once or rewritable
+            _disc.MaximumSize = new Size(620, 0);
+            _disc.Margin = new Padding(0, 0, 0, 10);
+            t.Controls.Add(_disc);
+            _drive.SelectedIndexChanged += async (s, e) => { if (_watch != null) await _watch.Look(); };
 
             Theme.Grid(_grid, Font);
             _grid.Dock = DockStyle.Fill;
@@ -92,6 +103,9 @@ namespace ShelfPress
             t.Controls.Add(bar);
             Controls.Add(t);
 
+            if (Features.OwnBurner) _watch = new DiscWatcher(_burner, () => _drive.SelectedIndex >= 0 && _drive.SelectedIndex < _drives.Count ? _drives[_drive.SelectedIndex] : null,
+                                     () => _cancel != null, l => { _disc.Text = l.Text; _disc.ForeColor = l.Color; });
+            FormClosed += (s, e) => { if (_watch != null) _watch.Dispose(); };
             Shown += (s, e) => FindDrives();
             FormClosing += (s, e) =>
             {
@@ -111,6 +125,7 @@ namespace ShelfPress
             if (_drives.Count == 0) { _drive.Items.Add("No disc burner found"); _state.Text = _state.Text == "" ? "No disc burner was found. Plug one in and click Refresh." : _state.Text; }
             else if (_state.Text.StartsWith("No disc burner")) _state.Text = "";
             _drive.SelectedIndex = 0;
+            _erase.Enabled = _drives.Count > 0 && _drives.Any(x => x.Root != "");
             _drive.Enabled = _go.Enabled = _drives.Count > 0 && _discs.Any(d => d.Status != "Burned" && d.Status != "Burned, OK");
         }
 
@@ -129,8 +144,8 @@ namespace ShelfPress
 
         static string Kind(long size)
         {
-            return size <= 700000000 ? "CD-R" : size <= 4700000000 ? "DVD" : size <= 8500000000 ? "DVD DL" : size <= 25000000000 ? "BD-R 25 GB"
-                 : size <= 50000000000 ? "BD-R 50 GB" : size <= 100000000000 ? "BD-R 100 GB" : "BD-R 128 GB";
+            return size <= 736960512 ? "CD-R" : size <= 4700372992 ? "DVD" : size <= 8543666176 ? "DVD DL" : size <= 25025314816 ? "BD-R 25 GB"
+                 : size <= 50050629632 ? "BD-R 50 GB" : size <= 100103356416 ? "BD-R 100 GB" : "BD-R 128 GB";
         }
 
         async Task Run()
@@ -139,7 +154,7 @@ namespace ShelfPress
             bool check = _check.Checked;
             _cancel = new CancellationTokenSource();
             CancellationToken token = _cancel.Token;
-            _go.Enabled = _drive.Enabled = _check.Enabled = _close.Enabled = false;
+            _go.Enabled = _drive.Enabled = _check.Enabled = _close.Enabled = _erase.Enabled = false;
             _stop.Enabled = true;
             int done = 0, problems = 0;
             try
@@ -192,7 +207,7 @@ namespace ShelfPress
             {
                 _cancel = null;
                 _stop.Enabled = false;
-                _close.Enabled = _check.Enabled = true;
+                _close.Enabled = _check.Enabled = _erase.Enabled = true;
                 _drive.Enabled = true;
                 _go.Enabled = _discs.Any(d => d.Status != "Burned" && d.Status != "Burned, OK");
                 _go.Text = _discs.Any(d => d.Status == "Burned" || d.Status == "Burned, OK") ? "Burn the rest" : "Burn";
@@ -204,12 +219,15 @@ namespace ShelfPress
         async Task WaitForBlank(BurnDrive drive, BurnDisc d, string which, CancellationToken token)
         {
             string asked = null;
+            bool offered = false;       // the erase question is asked once for each disc that goes in
             while (true)
             {
                 DiscState s = await Task.Run(() => _burner.Disc(drive), token);
+                if (!s.Present) offered = false;
                 string say;
                 if (!s.Present) say = "Put a blank " + Kind(d.Size) + " (or bigger) in " + Where(drive) + " for " + which + ".";
                 else if (!s.Supported) say = "The " + s.Kind + " in " + Where(drive) + " can't be burned. Put in a blank " + Kind(d.Size) + " for " + which + ".";
+                else if (Features.OwnBurner && !s.Blank && !offered && (offered = true) && await OfferErase(drive, which, token)) { asked = null; continue; }      // erased: look again
                 else if (!s.Blank) say = "The " + s.Kind + " in " + Where(drive) + " isn't blank. Put in a blank " + Kind(d.Size) + " for " + which + ".";
                 else if (s.Free < d.Size) say = "That " + s.Kind + " holds " + ShelfPress.Text.Size(s.Free) + " and " + which + " needs " + ShelfPress.Text.Size(d.Size) + ". Put in a " + Kind(d.Size) + ".";
                 else { _state.Text = "Found a blank " + s.Kind + "."; return; }
@@ -221,6 +239,30 @@ namespace ShelfPress
                 }
                 await Task.Delay(2000, token);
             }
+        }
+
+        // ------------------------------------------------------------------ erasing a rewritable disc
+
+        // The Erase disc window, on the drive picked here.
+        void EraseClicked()
+        {
+            BurnDrive d = _drive.SelectedIndex >= 0 && _drive.SelectedIndex < _drives.Count ? _drives[_drive.SelectedIndex] : null;
+            using (var f = new EraseForm(_burner, d?.Root)) f.ShowDialog(this);
+            if (_watch != null) { var _ = _watch.Look(); }
+        }
+
+        // During a burn: the disc in the drive isn't blank. If it's rewritable, ask to erase it. True when it was erased.
+        async Task<bool> OfferErase(BurnDrive drive, string which, CancellationToken token)
+        {
+            string letter = EraseUi.Letter(drive);
+            if (letter == null) return false;
+            var info = await Task.Run(() => ArchivSector_OD.Burning.BurnEngine.QueryErase(letter), token);
+            if (!info.CanErase) return false;
+            bool? full = EraseUi.Ask(this, Text, info, which);
+            if (full == null) return false;
+            _stop.Enabled = info.Direct;      // a CD-RW or DVD-RW erase can't be stopped
+            try { return (await EraseUi.Run(letter, info, full.Value, token, x => _state.Text = x, v => _bar.Value = v)).Ok; }
+            finally { _stop.Enabled = true; }
         }
 
         static string Where(BurnDrive d) { return d.Root == "" ? "the drive" : d.Root.TrimEnd('\\'); }

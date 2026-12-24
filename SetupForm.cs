@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -27,6 +27,12 @@ namespace ShelfPress
                 {
                     // Setup asked Windows to run this part as administrator: it writes a GOG game's registry values
                     try { Gog.WriteRegistry(args[1]); Environment.Exit(0); }
+                    catch (Exception) { Environment.Exit(1); }
+                }
+                if (args.Length == 2 && args[0] == "--ubisoft-register")
+                {
+                    // the same for a Ubisoft game: Ubisoft Connect's InstallDir and the Installed apps entry
+                    try { Ubisoft.WriteRegistry(args[1]); Environment.Exit(0); }
                     catch (Exception) { Environment.Exit(1); }
                 }
                 if (args.Length == 3 && args[0] == "--setup") RunSetup(args[1], args[2]);
@@ -59,16 +65,22 @@ namespace ShelfPress
             Directory.CreateDirectory(dir);
             var files = new List<string> { Path.Combine(disc, "Setup.exe"), Path.Combine(disc, "Setup.exe.config"), Path.Combine(disc, "game.ico") };
             string data = Path.Combine(disc, "Data");
-            files.AddRange(new[] { "disc.json", "header.jpg", "banner.jpg", "hero.jpg", "logo.png", "music.mp3", "music.wav" }.Select(n => Path.Combine(data, n)));
-            files.AddRange(Directory.GetFiles(data, "appmanifest_*.acf"));
-            files.AddRange(Directory.GetFiles(data, "epic_*.json"));
-            files.AddRange(Directory.GetFiles(data, "gog_*.json"));
-            files.AddRange(Directory.GetFiles(data, "art_*.jpg"));
-            files.AddRange(Directory.GetFiles(data, "saves_*.zip"));
+            // everything Setup needs from Data: all of it except the game data itself (the .tar parts) and its recovery
+            // data, which Setup reads from the discs. Listing every kind of file here by hand is how GOG's and EA's
+            // records were once left behind, so nothing is listed.
+            files.AddRange(Directory.GetFiles(data).Where(f => !IsGameData(Path.GetFileName(f))));
             foreach (string f in files)
                 if (File.Exists(f)) File.WriteAllBytes(Path.Combine(dir, Path.GetFileName(f)), File.ReadAllBytes(f));
             using (Process.Start(new ProcessStartInfo(Path.Combine(dir, "Setup.exe"),
                 "--setup " + "\"" + dir + "\" \"" + disc.TrimEnd('\\') + "\"") { UseShellExecute = false, WorkingDirectory = dir })) { }
+        }
+
+        // "1234.tar.001", "e0123456789.tar.002", "1234.tar.001.rec": the game's own data and its repair blocks.
+        public static bool IsGameData(string name)
+        {
+            if (name.EndsWith(".rec", StringComparison.OrdinalIgnoreCase)) return true;
+            int at = name.LastIndexOf(".tar.", StringComparison.OrdinalIgnoreCase);
+            return at > 0 && name.Substring(at + 5).Length == 3 && name.Substring(at + 5).All(char.IsDigit);
         }
     }
 
@@ -109,33 +121,48 @@ namespace ShelfPress
                 if (d.DriveType == DriveType.CDRom && d.Name != start) yield return d.Name;
         }
 
-        // Epic has no command to close it, and closing its window only hides it, so this asks. "Close Epic for me" ends the
-        // launcher like End task in Task Manager, only when the person presses it.
+        // Epic and the EA app have no command to close them, and closing their window only hides them, so this asks.
+        // "Close ... for me" ends the app like End task in Task Manager, only when the person presses it.
         public static void CloseEpic(Form owner, CancellationToken token)
         {
-            while (Epic.IsRunning())
+            CloseApp(owner, token, "The Epic Games Launcher", "Epic", "Anything Epic is downloading right now stops.", Epic.IsRunning, Epic.Stop);
+        }
+
+        public static void CloseEa(Form owner, CancellationToken token)
+        {
+            CloseApp(owner, token, "The EA app", "the EA app", "Anything the EA app is downloading right now stops.", Ea.IsRunning, Ea.Stop);
+        }
+
+        public static void CloseUbisoft(Form owner, CancellationToken token)
+        {
+            CloseApp(owner, token, "Ubisoft Connect", "Ubisoft Connect", "Anything Ubisoft Connect is downloading right now stops.", Ubisoft.IsRunning, Ubisoft.Stop);
+        }
+
+        static void CloseApp(Form owner, CancellationToken token, string app, string shortName, string warning, Func<bool> running, Action<CancellationToken> stop)
+        {
+            while (running())
             {
                 token.ThrowIfCancellationRequested();
-                DialogResult r = (DialogResult)owner.Invoke(new Func<DialogResult>(() => AskEpic(owner)));
+                DialogResult r = (DialogResult)owner.Invoke(new Func<DialogResult>(() => AskClose(owner, app, shortName, warning)));
                 if (r == DialogResult.Cancel) throw new OperationCanceledException();
-                if (r == DialogResult.Yes) Epic.Stop(token);
+                if (r == DialogResult.Yes) stop(token);
                 token.WaitHandle.WaitOne(1500);
             }
         }
 
-        static DialogResult AskEpic(Form owner)
+        static DialogResult AskClose(Form owner, string app, string shortName, string warning)
         {
             using (Form f = Theme.Dialog(owner.Text, 470, 200))
             {
                 var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(18) };
-                var l = Theme.Label("The Epic Games Launcher has to be closed for the last step.\n\nRight-click its icon by the clock, choose Exit, then press Retry. " +
-                    "Or press Close Epic for me: Setup ends the launcher like End task in Task Manager. Anything Epic is downloading right now stops.", Theme.Ink);
+                var l = Theme.Label(app + " has to be closed for the last step.\n\nRight-click its icon by the clock, choose Exit, then press Retry. " +
+                    "Or press Close " + shortName + " for me: Setup ends it like End task in Task Manager. " + warning, Theme.Ink);
                 l.MaximumSize = new Size(430, 0);
                 t.Controls.Add(l);
                 var bar = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
                 Button retry = Theme.Button("Retry", true, (s, e) => f.DialogResult = DialogResult.Retry);
                 bar.Controls.Add(retry);
-                bar.Controls.Add(Theme.Button("Close Epic for me", false, (s, e) => f.DialogResult = DialogResult.Yes));
+                bar.Controls.Add(Theme.Button("Close " + shortName + " for me", false, (s, e) => f.DialogResult = DialogResult.Yes));
                 bar.Controls.Add(Theme.Button("Cancel", false, (s, e) => f.DialogResult = DialogResult.Cancel));
                 t.Controls.Add(bar);
                 f.Controls.Add(t);
@@ -192,7 +219,8 @@ namespace ShelfPress
         readonly string _data, _disc;
         readonly DiscInfo _info;
         readonly bool _cd;       // false when started from a USB stick or a folder
-        readonly bool _epic, _gog;
+        readonly bool _epic, _gog, _ea, _ubi;
+        string _eaPlace;     // the EA Games folder an EA game was put in, for the EA app's last step
         string _gogDir;      // where a GOG game was put, for Play
         readonly bool _multi, _files, _pick;     // _files: the discs hold the game itself, not a Steam backup
         readonly List<string> _places = new List<string>();      // what the drop-down offers: Steam libraries, or drives
@@ -216,6 +244,8 @@ namespace ShelfPress
             _files = _info.InstallDir != null;
             _epic = Stores.IsEpic(_info.AppId);
             _gog = Stores.IsGog(_info.AppId);
+            _ea = Stores.IsEa(_info.AppId);
+            _ubi = Stores.IsUbisoft(_info.AppId);
             _pick = _files || _multi;
             try { _cd = new DriveInfo(Path.GetPathRoot(_disc)).DriveType == DriveType.CDRom; } catch (Exception) { _cd = true; }
 
@@ -261,7 +291,7 @@ namespace ShelfPress
 
             if (_pick)
             {
-                t.Controls.Add(Theme.Label(_epic || _gog ? "Install to this folder" : _files ? "Install to this Steam library" : "Copy the discs to this drive first (removed again after the install)", Theme.Dim));
+                t.Controls.Add(Theme.Label(_epic || _gog || _ea || _ubi ? "Install to this folder" : _files ? "Install to this Steam library" : "Copy the discs to this drive first (removed again after the install)", Theme.Dim));
                 _drive.DropDownStyle = ComboBoxStyle.DropDownList;
                 _drive.FlatStyle = FlatStyle.Flat;
                 _drive.BackColor = Theme.Field;
@@ -269,6 +299,8 @@ namespace ShelfPress
                 _drive.Dock = DockStyle.Top;
                 _drive.Margin = new Padding(0, 0, 0, 6);
                 if (_epic) _places.AddRange(Epic.Places());
+                else if (_ubi) _places.AddRange(Ubisoft.Places(File.ReadAllBytes(Path.Combine(_data, Stores.RecordName(_info.AppId))), _info.AppId));
+                else if (_ea) _places.AddRange(Ea.Places(File.ReadAllBytes(Path.Combine(_data, Stores.RecordName(_info.AppId))), _info.AppId));
                 else if (_gog) _places.AddRange(Gog.Places(File.ReadAllBytes(Path.Combine(_data, Stores.RecordName(_info.AppId))), _info.AppId));
                 else if (_files) _places.AddRange(Steam.FindLibraries(new string[0], x => { }));
                 else foreach (DriveInfo d in DriveInfo.GetDrives())
@@ -276,8 +308,8 @@ namespace ShelfPress
                     try { if (d.DriveType == DriveType.Fixed && d.IsReady) _places.Add(d.Name); }
                     catch (Exception) { }
                 }
-                if (!_epic && !_gog) _places.Sort((a, b) => DiscSet.Free(b).CompareTo(DiscSet.Free(a)));
-                foreach (string f in _places) _drive.Items.Add((_files && !_epic && !_gog ? Path.GetDirectoryName(f) : f) + "   " + Size_(Math.Max(0, DiscSet.Free(f))) + " free");
+                if (!_epic && !_gog && !_ea && !_ubi) _places.Sort((a, b) => DiscSet.Free(b).CompareTo(DiscSet.Free(a)));
+                foreach (string f in _places) _drive.Items.Add((_files && !_epic && !_gog && !_ea && !_ubi ? Path.GetDirectoryName(f) : f) + "   " + Size_(Math.Max(0, DiscSet.Free(f))) + " free");
                 if (_places.Count > 0) _drive.SelectedIndex = 0;
                 t.Controls.Add(_drive);
                 _bar.Dock = DockStyle.Top;
@@ -346,7 +378,7 @@ namespace ShelfPress
                 _go.Text = "Get Epic";
                 return;
             }
-            if (!_epic && !_gog && Steam.InstallPath() == null)
+            if (!_epic && !_gog && !_ea && !_ubi && Steam.InstallPath() == null)
             {
                 _step = Step.NoSteam;
                 _state.Text = "Steam isn't installed on this PC. Install it and sign in, then run Setup again.";
@@ -360,7 +392,9 @@ namespace ShelfPress
                 if (_saves != null) { _saves.Visible = false; _saveButton.Visible = true; }
                 return;
             }
-            if (_gog) _state.Text = "GOG games have no DRM, so this needs no launcher or internet. Windows asks once to add the game to the registry for GOG Galaxy.";
+            if (_ubi) _state.Text = Ubisoft.AppExe() == null ? "You'll need Ubisoft Connect and the account that owns the game to play it." : "Setup closes Ubisoft Connect for the last step and tells it where the game is.";
+            else if (_ea) _state.Text = Ea.AppExe() == null ? "You'll need the EA app and the account that owns the game to finish." : "Setup closes the EA app for the last step. Afterwards, Open the EA app and Setup tells you what to press.";
+            else if (_gog) _state.Text = "GOG games have no DRM, so this needs no launcher or internet. Windows asks once to add the game to the registry for GOG Galaxy.";
             else if (_epic) _state.Text = "The Epic launcher has to be closed for the last step. Setup tells you when.";
             else _state.Text = Steam.IsRunning()
                 ? "Steam has to restart to install the game. Quit any Steam game you have open first."
@@ -371,6 +405,8 @@ namespace ShelfPress
         {
             if (_epic) return Epic.IsInstalled(_info.AppId);
             if (_gog) return Gog.IsInstalled(_info.AppId);
+            if (_ea) return Ea.IsInstalled(_info.AppId);
+            if (_ubi) return Ubisoft.IsInstalled(_info.AppId);
             foreach (string lib in Steam.FindLibraries(new string[0], s => { }))
             {
                 try
@@ -404,7 +440,7 @@ namespace ShelfPress
 
         async Task OnlySaves()
         {
-            bool steam = _gog ? false : _epic ? Epic.IsRunning() : Steam.IsRunning();
+            bool steam = _gog || _ea || _ubi ? false : _epic ? Epic.IsRunning() : Steam.IsRunning();
             if (steam && !_epic && !Ask("Steam has to restart to restore the saves. Quit any Steam game first.\n\nCarry on?")) return;
             _go.Enabled = _saveButton.Enabled = false;
             _cancel = new CancellationTokenSource();
@@ -414,7 +450,7 @@ namespace ShelfPress
             {
                 await Task.Run(() =>
                 {
-                    if (_epic) DiscSet.CloseEpic(this, token); else if (!_gog) DiscSet.CloseSteam(this, token);
+                    if (_epic) DiscSet.CloseEpic(this, token); else if (!_gog && !_ea && !_ubi) DiscSet.CloseSteam(this, token);
                     result = DiscSet.RestoreSaves(this, _data, _info.AppId, _info.Name);
                     if (steam && _epic) Epic.Start();
                     else if (steam) Steam.Start("steam://nav/games/details/" + _info.AppId);
@@ -437,6 +473,8 @@ namespace ShelfPress
                     using (Process.Start(new ProcessStartInfo(_epic ? "https://store.epicgames.com/download" : "https://store.steampowered.com/about/") { UseShellExecute = true })) { }
                     return;
                 }
+                if (_step == Step.Done && _ea) { Ea.OpenApp(); Close(); return; }
+                if (_step == Step.Done && _ubi) { Ubisoft.OpenApp(); Close(); return; }
                 if (_step == Step.Done && _gog)
                 {
                     if (_gogDir != null) Gog.PlayAt(_gogDir, _info.AppId); else Gog.Play(_info.AppId);
@@ -464,6 +502,7 @@ namespace ShelfPress
             string error = null;
             bool ok = false, copied = false, saves = _saves != null && _saves.Checked;
             string saved = null, note = null;
+            int repaired = 0;
             try
             {
                 await Task.Run(() =>
@@ -472,14 +511,19 @@ namespace ShelfPress
                     {
                         using (var ins = new GameInstaller(_info, _data, folder))
                         {
+                            ins.Status = msg => Ui(() => _state.Text = msg);
                             ins.Copy(n => DiscSet.Wait(_info, _disc, n, token, () => Ui(() => AskForDisc(n))), p => Ui(() => { _bar.Value = p; _state.Text = "Installing the game... " + p + "%"; }), token);
                             CloseSteam(token);
+                            repaired = ins.Repaired;
                             ins.Commit();
                             note = ins.Note;
                             if (_gog) _gogDir = ins.GameDir;
+                            if (_ea) _eaPlace = Path.GetDirectoryName(ins.GameDir);
+                            if (_ubi) _eaPlace = ins.GameDir;
                         }
                         if (saves) saved = DiscSet.RestoreSaves(this, _data, _info.AppId, _info.Name);
                         if (_gog) return;
+                        if (_ea || _ubi) return;            // the EA app is opened by the Open the EA app button, once the person is ready
                         if (_epic) Epic.Start(); else Steam.Start("steam://nav/games/details/" + _info.AppId);
                         return;
                     }
@@ -506,6 +550,26 @@ namespace ShelfPress
             _go.Enabled = true;
             _drive.Enabled = _folder == null;
             if (ok && _saves != null) _saves.Enabled = _saves.Checked = false;      // done, so a retry doesn't ask again
+            if (ok && repaired > 0)
+                saved = (saved == null ? "" : saved + "\n") + "Setup repaired " + repaired + " MB of damaged spots on the disc using its recovery data. Making a fresh copy of that disc is a good idea.";
+            if (ok && _ea)
+            {
+                // the files are back; the EA app takes them over when Download is pressed on the game
+                string title = _info.Name;
+                try { title = Ea.Title(File.ReadAllBytes(Path.Combine(_data, Stores.RecordName(_info.AppId))), _info.AppId); } catch (Exception) { }
+                Finish(Ea.FinishSteps(title, _eaPlace) + (saved == null ? "" : "\n\n" + saved));
+                _go.Text = Ea.AppExe() == null ? "Close" : "Open the EA app";
+                return;
+            }
+            if (ok && _ubi)
+            {
+                string title = _info.Name;
+                try { title = Ubisoft.Title(File.ReadAllBytes(Path.Combine(_data, Stores.RecordName(_info.AppId))), _info.AppId); } catch (Exception) { }
+                Finish(Ubisoft.FinishSteps(title, _eaPlace) + (saved == null ? "" : "\n\n" + saved));
+                _go.Text = Ubisoft.AppExe() == null ? "Close" : "Open Ubisoft Connect";
+                if (note != null) Warn(note);
+                return;
+            }
             if (ok && note != null && _gog)
             {
                 // the game itself is installed and plays; only Galaxy's listing or the shortcuts are missing
@@ -546,6 +610,8 @@ namespace ShelfPress
         void CloseSteam(CancellationToken token)
         {
             if (_gog) { Ui(() => _state.Text = "Adding the game to the registry and the Start menu..."); return; }
+            if (_ea) { Ui(() => _state.Text = "Closing the EA app for the last step..."); DiscSet.CloseEa(this, token); return; }
+            if (_ubi) { Ui(() => _state.Text = "Telling Ubisoft Connect where the game is..."); DiscSet.CloseUbisoft(this, token); return; }
             Ui(() => _state.Text = "Adding the game to " + Stores.Name(_info.AppId) + "...");
             if (_epic) DiscSet.CloseEpic(this, token); else DiscSet.CloseSteam(this, token);
         }

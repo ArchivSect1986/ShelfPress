@@ -47,6 +47,23 @@ namespace ShelfPress
             catch (Exception) { return "Can't be read"; }
         }
 
+        // For a damaged data part with recovery data next to it: can Setup repair it?
+        static string RecoveryNote(string part, CancellationToken cancel)
+        {
+            string rec = Recovery.RecName(part);
+            if (!File.Exists(rec)) return "";
+            try
+            {
+                RecoveryReport rep = Recovery.Scan(part, rec, null, cancel);
+                if (rep.BadBlocks == 0) return "";
+                return rep.Repairable
+                    ? ", but its recovery data can repair it (" + rep.BadBlocks + " MB damaged). Setup repairs it by itself while installing."
+                    : ", too badly to repair (" + rep.BadBlocks + " MB damaged, more than its recovery data can rebuild).";
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { return ", and its recovery data can't be read either."; }
+        }
+
         public static CheckResult Run(string dir, Action<int> percent, CancellationToken cancel)
         {
             var r = new CheckResult { Name = Title(dir) };
@@ -80,10 +97,10 @@ namespace ShelfPress
                     {
                         if (fs.Length != f.Size) { r.Problems.Add(f.Name + ": wrong size"); continue; }
                         string sha = Hashing.Copy(fs, f.Size, (b, n) => r.Bytes += n, count, cancel);
-                        if (f.Sha256 != null && sha != f.Sha256) r.Problems.Add(f.Name + ": damaged");
+                        if (f.Sha256 != null && sha != f.Sha256) r.Problems.Add(f.Name + ": damaged" + RecoveryNote(path, cancel));
                     }
                 }
-                catch (IOException ex) { r.Problems.Add(f.Name + ": can't be read (" + ex.Message + ")"); }
+                catch (IOException ex) { r.Problems.Add(f.Name + ": can't be read (" + ex.Message + ")" + RecoveryNote(path, cancel)); }
                 catch (UnauthorizedAccessException ex) { r.Problems.Add(f.Name + ": can't be read (" + ex.Message + ")"); }
             }
             return r;

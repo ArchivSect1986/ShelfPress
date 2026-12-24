@@ -331,6 +331,7 @@ namespace ShelfPress
                             long start = before;
                             string head = (list.Count > 1 ? "(" + (i + 1) + "/" + list.Count + ") " : "") + g.Name + "... ";
                             var ins = new GameInstaller(g.AsDisc(_info.SetId, 1), _data, places[g.AppId]);
+                            ins.Status = msg => Ui(() => _state.Text = head + msg);
                             List<int> discs = g.Discs();
                             try
                             {

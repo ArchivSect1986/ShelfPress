@@ -28,6 +28,10 @@ namespace ShelfPress
         // Checksums of everything added whole, so a finished disc can be checked completely.
         public readonly List<DiscFile> Added = new List<DiscFile>();
 
+        // Blank space that takes up room on the disc without being written: in an ISO it is a sparse run of zeros, so even
+        // gigabytes of it are instant and take no space on the drive the ISO is saved to. Nothing reads it.
+        public virtual void AddPadding(string path, long bytes) { }
+
         public void Add(string path, byte[] data)
         {
             using (var sha = System.Security.Cryptography.SHA256.Create())
@@ -96,7 +100,30 @@ namespace ShelfPress
         public IsoWriter(string path) : base(path)
         {
             _fs = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 1 << 20);
+            MakeSparse(_fs);
             _fs.Write(new byte[Sector * 20], 0, Sector * 20);
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, IntPtr inBuf, uint inSize, IntPtr outBuf, uint outSize, out uint returned, IntPtr overlapped);
+
+        // On NTFS, a sparse file keeps runs of zeros it skipped over without storing them (as TargetFill's fillers do).
+        static void MakeSparse(FileStream fs)
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;      // other systems leave skipped runs empty anyway
+            try { uint n; DeviceIoControl(fs.SafeFileHandle, 0x000900C4, IntPtr.Zero, 0, IntPtr.Zero, 0, out n, IntPtr.Zero); }
+            catch (Exception) { }      // FAT and exFAT have no sparse files: the zeros are then really written
+        }
+
+        public override void AddPadding(string path, long bytes)
+        {
+            bytes = bytes / Sector * Sector;
+            if (bytes <= 0) return;
+            Begin(path);
+            _fs.Flush();
+            _fs.Seek(bytes, SeekOrigin.Current);
+            _open.Size = bytes;
+            End();
         }
 
         public override long Length { get { return _fs.Position; } }
@@ -211,6 +238,7 @@ namespace ShelfPress
                 byte[] n = Name(f.Name, joliet, false);
                 items.Add(new KeyValuePair<byte[], byte[]>(n, Record(n, (uint)f.Lba, (uint)f.Size, false, now)));
             }
+            if (!joliet) items = Unique(items, now);
             items.Sort((a, b) => Compare(a.Key, b.Key));
             for (int i = 1; i < items.Count; i++)
                 if (Compare(items[i - 1].Key, items[i].Key) == 0) throw new IOException("Two files on the disc have the same name.");
@@ -257,6 +285,37 @@ namespace ShelfPress
             r[32] = (byte)name.Length;
             name.CopyTo(r, 33);
             return r;
+        }
+
+        // The short ISO 9660 names are cut to 22 characters, so two long names can come out the same. Windows reads the
+        // long (Joliet) names, but the short table must still have no two alike: the later ones get ~2, ~3 and so on.
+        static List<KeyValuePair<byte[], byte[]>> Unique(List<KeyValuePair<byte[], byte[]>> items, DateTime now)
+        {
+            var seen = new HashSet<string>();
+            var list = new List<KeyValuePair<byte[], byte[]>>();
+            foreach (var it in items)
+            {
+                string n = Encoding.ASCII.GetString(it.Key);
+                if (seen.Add(n)) { list.Add(it); continue; }
+                bool file = n.EndsWith(";1");
+                string stem = file ? n.Substring(0, n.LastIndexOf('.')) : n, ext = file ? n.Substring(n.LastIndexOf('.')) : "";
+                int max = file ? 22 : 30;
+                string fresh = null;
+                for (int k = 2; fresh == null || !seen.Add(fresh); k++)
+                {
+                    string tag = "_" + k;
+                    fresh = (stem.Length + tag.Length > max ? stem.Substring(0, max - tag.Length) : stem) + tag + ext;
+                }
+                byte[] name = Encoding.ASCII.GetBytes(fresh);
+                // the record holds the name: build it again with the new one, keeping where it points
+                byte[] old = it.Value, rec = new byte[(33 + name.Length + 1) / 2 * 2];
+                Array.Copy(old, 0, rec, 0, 33);
+                rec[0] = (byte)rec.Length;
+                rec[32] = (byte)name.Length;
+                name.CopyTo(rec, 33);
+                list.Add(new KeyValuePair<byte[], byte[]>(name, rec));
+            }
+            return list;
         }
 
         static byte[] Name(string s, bool joliet, bool dir)

@@ -279,3 +279,68 @@ namespace ShelfPress
         }
     }
 }
+
+namespace ShelfPress
+{
+    // Burns with ArchivSector-OD's own writer (its burning engine is in the Burning folder, MIT, by ArchivSect1986), the
+    // same way ArchivSector-OD decides: when its writer handles the kind of blank disc in the drive, it writes the disc
+    // itself and can use all of it (a BD-R without Windows' 768 MB spare area, like ImgBurn). Other discs, and drives that
+    // have no letter, are burned with Windows' own burning, as before. Finding drives, ejecting and closing the tray stay
+    // with Windows' burning either way.
+    public class OwnBurner : IBurner
+    {
+        readonly WindowsBurner _win = new WindowsBurner();
+
+        public bool Available { get { return _win.Available; } }
+        public List<BurnDrive> Drives() { return _win.Drives(); }
+        public void Eject(BurnDrive d) { _win.Eject(d); }
+        public bool CloseTray(BurnDrive d) { return _win.CloseTray(d); }
+
+        static string Letter(BurnDrive d) { return string.IsNullOrEmpty(d.Root) ? null : d.Root.TrimEnd('\\', ':'); }
+
+        // The blank disc, when the own writer can write it.
+        static ArchivSector_OD.Burning.BurnEngine.BlankInfo Writable(BurnDrive d)
+        {
+            string l = Letter(d);
+            if (l == null) return null;
+            var b = ArchivSector_OD.Burning.BurnEngine.QueryBlank(l);
+            return b != null && ArchivSector_OD.Burning.BurnEngine.DirectWriteSupports(b.MediaType) ? b : null;
+        }
+
+        public DiscState Disc(BurnDrive d)
+        {
+            DiscState s = _win.Disc(d);
+            if (!s.Present || !s.Blank) return s;
+            var b = Writable(d);
+            if (b != null)
+            {
+                s.Kind = b.MediaType;
+                s.Free = ArchivSector_OD.Burning.BurnEngine.FullDiscBytes(b.MediaType, Math.Max(b.TotalBytes, b.FreeBytes));
+            }
+            return s;
+        }
+
+        public void Burn(BurnDrive d, string iso, Action<string, int> progress, CancellationToken cancel)
+        {
+            var b = Writable(d);
+            if (b == null) { _win.Burn(d, iso, progress, cancel); return; }
+            // ShelfPress checks the disc itself after burning (tray out and in, then every file), so no verify here
+            var r = ArchivSector_OD.Burning.BurnEngine.BurnDirectAsync(Letter(d), iso, false, new EngineProgress(progress), cancel).GetAwaiter().GetResult();
+            if (r.Cancelled) throw new OperationCanceledException();
+            if (!r.Burned) throw new IOException(string.IsNullOrEmpty(r.Message) ? "The burn failed." : r.Message);
+        }
+
+        // The engine's progress, as the burn window's "what" and percent.
+        class EngineProgress : IProgress<ArchivSector_OD.Burning.BurnEngine.Progress>
+        {
+            readonly Action<string, int> _to;
+            public EngineProgress(Action<string, int> to) { _to = to; }
+            public void Report(ArchivSector_OD.Burning.BurnEngine.Progress p)
+            {
+                int pct = p.Percent < 0 ? 0 : (int)Math.Min(100, p.Percent);
+                string what = p.Phase == "Writing" ? "Burning" : p.Phase == "Finalizing" ? "Finishing the disc" : p.Phase == "Preparing" ? "Getting the drive ready" : p.Phase;
+                _to(what, what == "Burning" ? pct : (p.Phase == "Finalizing" ? 100 : 0));
+            }
+        }
+    }
+}

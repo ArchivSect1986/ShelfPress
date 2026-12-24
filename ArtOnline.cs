@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -96,7 +96,7 @@ namespace ShelfPress
                 }
                 found.Remove("no LaunchBox match");
                 if (found.Count == 0 && !steam && !Gog.IsGog(g.AppId) && string.IsNullOrWhiteSpace(gridKey) && !retail)
-                    said.Add(g.Name + ": nothing found. Art for " + (CoverMaker.IsGog(g.AppId) ? "GOG" : "Epic") + " games can come from SteamGridDB, which needs your free API key.");
+                    said.Add(g.Name + ": nothing found. Art for " + (CoverMaker.IsGog(g.AppId) ? "GOG" : Stores.IsEa(g.AppId) ? "EA" : Stores.IsUbisoft(g.AppId) ? "Ubisoft" : "Epic") + " games can come from SteamGridDB, which needs your free API key.");
                 else said.Add(g.Name + ": " + (found.Count == 0 ? "nothing found online." : "found the " + string.Join(", ", found) + "."));
             }
             if (lbProblem != null) said.Insert(0, "The LaunchBox Games Database couldn't be downloaded: " + lbProblem + (LaunchBoxDb.Have ? " The copy from " + LaunchBoxDb.Updated.ToShortDateString() + " was used." : ""));

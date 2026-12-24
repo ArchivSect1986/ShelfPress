@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -12,7 +12,7 @@ namespace ShelfPress
         public AboutForm()
         {
             Text = "About ShelfPress";
-            ClientSize = new Size(560, 500);
+            ClientSize = new Size(560, 560);
             BackColor = Theme.Back;
             ForeColor = Theme.Ink;
             Font = new Font("Segoe UI", 9F);
@@ -42,10 +42,11 @@ namespace ShelfPress
             head.Controls.Add(names);
             t.Controls.Add(head);
 
-            Para(t, "Turns your installed Steam, Epic and GOG games into discs or USB sticks that install like classic retail PC games.", Theme.Ink);
+            Para(t, "Turns your installed " + StoreList + " games into discs or USB sticks that install like classic retail PC games.", Theme.Ink);
             Head(t, "Copy protection");
-            Para(t, "ShelfPress does not remove, bypass or change any copy protection or DRM. You still need Steam or the Epic Games Launcher, and the account that owns the games. GOG games are DRM-free and need no launcher.", Theme.Dim);
+            Para(t, "ShelfPress does not remove, bypass or change any copy protection or DRM. You still need " + LauncherList + ", and the account that owns the games. GOG games are DRM-free and need no launcher.", Theme.Dim);
             Head(t, "Credits");
+            if (Features.OwnBurner) Para(t, "Disc burning: ArchivSector-OD\u2019s burning engine (MIT), by ArchivSect1986.", Theme.Dim);
             Para(t, "Save locations: PCGamingWiki (CC BY-NC-SA 3.0, non-commercial use only), by way of ludusavi-manifest by mtkennerly (MIT). Trimmed and reformatted for ShelfPress.", Theme.Dim);
             var links = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
             links.Controls.Add(Link("PCGamingWiki", "https://www.pcgamingwiki.com"));
@@ -53,7 +54,14 @@ namespace ShelfPress
             links.Controls.Add(Link("ludusavi-manifest", "https://github.com/mtkennerly/ludusavi-manifest"));
             t.Controls.Add(links);
             Head(t, "Disclaimer");
-            Para(t, "ShelfPress is an independent third-party utility and is not affiliated with, endorsed by, or sponsored by Valve Corporation, Epic Games, Inc. or GOG sp. z o.o. Steam is a trademark or registered trademark of Valve Corporation in the U.S. and/or other countries. Epic Games and the Epic Games Launcher are trademarks or registered trademarks of Epic Games, Inc. in the U.S. and/or other countries. GOG and GOG Galaxy are trademarks of GOG sp. z o.o.", Theme.Dim);
+            Para(t, Disclaimer, Theme.Dim);
+
+            var check = new CheckBox { Text = "Check for updates when ShelfPress starts", AutoSize = true, ForeColor = Theme.Ink, Margin = new Padding(0, 14, 0, 0), Checked = !Settings.Load().NoUpdateCheck };
+            check.CheckedChanged += (s, e) =>
+            {
+                try { Settings st = Settings.Load(); st.NoUpdateCheck = !check.Checked; st.Save(); } catch (Exception) { }
+            };
+            t.Controls.Add(check);
 
             var bar = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
             Button close = Theme.Button("Close", true, (s, e) => Close());
@@ -93,6 +101,20 @@ namespace ShelfPress
         {
             try { using (Process.Start(new ProcessStartInfo(what, args) { UseShellExecute = true })) { } }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        }
+
+        // The stores this release supports, for the text above.
+        static string StoreList { get { return Features.Ubisoft ? "Steam, Epic, GOG, EA app and Ubisoft Connect" : Features.Ea ? "Steam, Epic, GOG and EA app" : "Steam, Epic and GOG"; } }
+        static string LauncherList { get { return Features.Ubisoft ? "Steam, the Epic Games Launcher, the EA app or Ubisoft Connect" : Features.Ea ? "Steam, the Epic Games Launcher or the EA app" : "Steam or the Epic Games Launcher"; } }
+        static string Disclaimer
+        {
+            get
+            {
+                string owners = Features.Ubisoft ? "Valve Corporation, Epic Games, Inc., GOG sp. z o.o., Electronic Arts Inc. or Ubisoft Entertainment"
+                              : Features.Ea ? "Valve Corporation, Epic Games, Inc., GOG sp. z o.o. or Electronic Arts Inc." : "Valve Corporation, Epic Games, Inc. or GOG sp. z o.o.";
+                return "ShelfPress is an independent third-party utility and is not affiliated with, endorsed by, or sponsored by " + owners + ". Steam is a trademark or registered trademark of Valve Corporation in the U.S. and/or other countries. Epic Games and the Epic Games Launcher are trademarks or registered trademarks of Epic Games, Inc. in the U.S. and/or other countries. GOG and GOG Galaxy are trademarks of GOG sp. z o.o." +
+                       (Features.Ea ? " EA and the EA app are trademarks of Electronic Arts Inc." : "") + (Features.Ubisoft ? " Ubisoft and Ubisoft Connect are trademarks of Ubisoft Entertainment." : "");
+            }
         }
     }
 }

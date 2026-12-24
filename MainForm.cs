@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -29,6 +29,15 @@ namespace ShelfPress
         readonly TextBox _epic = new TextBox();
         readonly CheckBox _verify = new CheckBox();
         readonly CheckBox _saves = new CheckBox();
+        readonly ComboBox _recovery = new ComboBox();
+        readonly CheckBox _fill = new CheckBox();
+        readonly Label _discLine = Theme.Label("", Theme.Dim);
+        readonly System.Windows.Forms.Timer _discTimer = new System.Windows.Forms.Timer { Interval = 3000 };
+        readonly OwnBurner _discBurner = new OwnBurner();
+        List<BurnDrive> _discDrives;
+        DateTime _discDrivesAt;
+        bool _discLooking, _discWindowOpen;
+        static readonly int[] RecoveryChoices = { 0, 5, 10 };
         int _scanId;
         readonly TextBox _log = new TextBox();
         readonly BlueBar _bar = new BlueBar();
@@ -73,9 +82,17 @@ namespace ShelfPress
             _log.Multiline = true; _log.ReadOnly = true; _log.ScrollBars = ScrollBars.Vertical; _log.Dock = DockStyle.Fill;
             _log.BackColor = Theme.Panel; _log.ForeColor = Theme.Dim; _log.BorderStyle = BorderStyle.FixedSingle;
             _log.Margin = new Padding(0);
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Copy all", null, (s2, e2) => { try { if (_log.Text != "") Clipboard.SetText(_log.Text); } catch (Exception) { } });
+            menu.Items.Add("Open the log file", null, (s2, e2) =>
+            {
+                try { if (File.Exists(LogFile)) using (Process.Start(new ProcessStartInfo("notepad.exe", "\"" + LogFile + "\"") { UseShellExecute = true })) { } else Warn("Nothing has been logged yet."); }
+                catch (Exception ex) { Warn(ex.Message); }
+            });
+            _log.ContextMenuStrip = menu;
             root.Controls.Add(_log, 0, 5);
 
-            Shown += (s, e) => Rescan();
+            Shown += async (s, e) => { Rescan(); await StartupUpdateCheck(); };
             FormClosing += OnClosingForm;
         }
 
@@ -83,10 +100,10 @@ namespace ShelfPress
 
         Control BuildTop()
         {
-            var t = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 7, Margin = new Padding(0, 0, 0, 10) };
+            var t = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 8, Margin = new Padding(0, 0, 0, 10) };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 5; i++) t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            for (int i = 0; i < 6; i++) t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             t.Controls.Add(Theme.Label("Search", Theme.Dim), 0, 0);
             StyleBox(_filter);
             _filter.Dock = DockStyle.Fill;
@@ -97,13 +114,16 @@ namespace ShelfPress
             Button rescan = Theme.Button("Rescan", false, (s, e) => Rescan());
             Button restore = Theme.Button("Open output folder", false, (s, e) => OpenOutput());
             Button catalog = Theme.Button("Catalog", false, (s, e) => ShowCatalog());
+            Button update = null;
+            update = Theme.Button("Check for updates", false, async (s, e) => await CheckUpdates(update));
             Button about = Theme.Button("About", false, (s, e) => { using (var d = new AboutForm()) d.ShowDialog(this); });
             about.Margin = new Padding(0);
             t.Controls.Add(rescan, 2, 0);
             t.Controls.Add(restore, 3, 0);
             t.Controls.Add(catalog, 4, 0);
-            t.Controls.Add(about, 5, 0);
-            _lock.AddRange(new Control[] { rescan, restore, catalog });
+            t.Controls.Add(update, 5, 0);
+            t.Controls.Add(about, 6, 0);
+            _lock.AddRange(new Control[] { rescan, restore, catalog, update });
             return t;
         }
 
@@ -171,20 +191,40 @@ namespace ShelfPress
             flow.Controls.Add(Theme.Label("Disc type", Theme.Dim));
             StyleCombo(_media, 170);
             _media.Items.AddRange(Media.All);
-            _media.SelectedIndex = Clamp(_set.Media, Media.All.Length);
+            _media.SelectedIndex = Math.Max(0, Media.IndexOf(_set.MediaName, _set.Media));
             _media.SelectedIndexChanged += (s, e) => { foreach (DataGridViewRow r in _grid.Rows) PaintRow(r); };
             flow.Controls.Add(_media);
             StyleCheck(_verify, "Verify when done", _set.Verify);
             StyleCheck(_saves, "Include save games", _set.IncludeSaves);
             flow.Controls.Add(_verify);
             flow.Controls.Add(_saves);
+            StyleCombo(_recovery, 150);
+            _recovery.Items.AddRange(new object[] { "No recovery data", "Recovery data 5%", "Recovery data 10%" });
+            _recovery.SelectedIndex = Math.Max(0, Array.IndexOf(RecoveryChoices, _set.Recovery));
+            _recovery.SelectedIndexChanged += (s, e) => { foreach (DataGridViewRow r in _grid.Rows) PaintRow(r); };
+            _recovery.Margin = new Padding(0, 0, 16, 0);
+            StyleCheck(_fill, "Fill each disc", _set.FillDiscs);
+            if (Features.RecoveryAndFill) { flow.Controls.Add(_recovery); flow.Controls.Add(_fill); }
             Button look = Theme.Button("Setup look...", false, (s, e) => ChooseLook());
             look.Margin = new Padding(0, 0, 16, 0);
             flow.Controls.Add(look);
             _lock.Add(look);
             t.Controls.Add(flow, 0, 4);
             t.SetColumnSpan(flow, 3);
-            _lock.AddRange(new Control[] { _media, _verify, _saves });
+            // what's in the burner right now: blank or used, write-once or rewritable
+            _discLine.AutoSize = false;
+            _discLine.AutoEllipsis = true;
+            _discLine.Dock = DockStyle.Fill;
+            _discLine.Height = 22;
+            _discLine.Margin = new Padding(0, 2, 0, 4);
+            t.RowCount = 6;
+            t.Controls.Add(_discLine, 0, 5);
+            t.SetColumnSpan(_discLine, 3);
+            _discLine.Visible = Features.OwnBurner;
+            _media.SelectedIndexChanged += async (s, e) => await LookAtDiscs();
+            _discTimer.Tick += async (s, e) => await LookAtDiscs();
+            if (Features.OwnBurner) _discTimer.Start();
+            _lock.AddRange(new Control[] { _media, _verify, _saves, _recovery, _fill });
             return t;
         }
 
@@ -219,11 +259,13 @@ namespace ShelfPress
             Button check = Theme.Button("Check a disc...", false, async (s, e) => await CheckDisc());
             Button usb = Theme.Button("Copy to USB...", false, async (s, e) => await CopyToUsb());
             Button burn = Theme.Button("Burn...", false, (s, e) => Burn(null));
+            Button erase = Theme.Button("Erase disc...", false, (s, e) => EraseDisc());
             Button cover = Theme.Button("Make cover...", false, (s, e) => MakeCover());
             Button all = Theme.Button("Tick all / none", false, (s, e) => TickAll());
             _stop = Theme.Button("Cancel", false, (s, e) => { if (_cancel != null) { _cancel.Cancel(); _stop.Enabled = false; } });
             _stop.Enabled = false;
-            flow.Controls.AddRange(new Control[] { _pack, usb, burn, cover, all, check, _stop });
+            flow.Controls.AddRange(new Control[] { _pack, usb, burn, erase, cover, all, check, _stop });
+            erase.Visible = Features.OwnBurner;
             t.Controls.Add(flow, 0, 0);
             _state.AutoEllipsis = true;
             _state.AutoSize = false;
@@ -287,14 +329,16 @@ namespace ShelfPress
             if (lost.Count > 0)
                 Log(lost.Count + (lost.Count == 1 ? " game folder" : " game folders") + " in " + epicDir + (lost.Count == 1 ? " isn't" : " aren't") +
                     " in Epic's list, so ShelfPress can't archive " + (lost.Count == 1 ? "it" : "them") + ". Install or locate the game in the Epic Games Launcher first, then click Rescan.");
-            _games.AddRange(Gog.Scan(Log));      // GOG's offline installers and Galaxy list their games in the registry
+            _games.AddRange(Gog.Scan(Log));
+            if (Features.Ubisoft) _games.AddRange(Ubisoft.Scan(Log));  // Ubisoft Connect games, from its Installs registry key
+            if (Features.Ea) _games.AddRange(Ea.Scan(Log));       // EA app games, in EA Games folders      // GOG's offline installers and Galaxy list their games in the registry
             if (Epic.OldLauncherOnly) Log("Epic games: ShelfPress needs the new Epic Games Launcher. The old one isn't supported.");
             _games = _games.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             var ids = new HashSet<string>(_games.Where(g => g.CanMake).Select(Key));
             _checked.RemoveWhere(k => !ids.Contains(k));
             FillGrid();
             int found = _games.Count(g => g.Installed);
-            Log("Found " + found + (found == 1 ? " installed game (" : " installed games (") + _games.Count(g => g.Installed && Stores.IsEpic(g.AppId)) + " from Epic, " + _games.Count(g => g.Installed && Stores.IsGog(g.AppId)) + " from GOG) and " + backups.Count + (backups.Count == 1 ? " Steam backup." : " Steam backups."));
+            Log("Found " + found + (found == 1 ? " installed game (" : " installed games (") + _games.Count(g => g.Installed && Stores.IsEpic(g.AppId)) + " from Epic, " + _games.Count(g => g.Installed && Stores.IsGog(g.AppId)) + " from GOG" + (Features.Ea ? ", " + _games.Count(g => g.Installed && Stores.IsEa(g.AppId)) + " from EA" : "") + (Features.Ubisoft ? ", " + _games.Count(g => g.Installed && Stores.IsUbisoft(g.AppId)) + " from Ubisoft" : "") + ") and " + backups.Count + (backups.Count == 1 ? " Steam backup." : " Steam backups."));
             SaveSettings();
             ScanSaves();
         }
@@ -438,7 +482,7 @@ namespace ShelfPress
             {
                 _state.Text = r.Name + ": " + r.Problems.Count + (r.Problems.Count == 1 ? " problem." : " problems.");
                 MessageBox.Show(this, r.Name + " has problems:\n\n" + string.Join("\n", r.Problems.Take(12)) +
-                    (r.Problems.Count > 12 ? "\n...and more, see the log" : "") + "\n\nMake a new copy while you still can.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    (r.Problems.Count > 12 ? "\n...and more, see the messages at the bottom of the window" : "") + "\n\nMake a new copy while you still can.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             else if (r.ReadOnlyTest)
             {
@@ -515,16 +559,19 @@ namespace ShelfPress
             r.Cells["Archived"].Value = arch;
             r.Cells["Archived"].Style.ForeColor = r.Cells["Archived"].Style.SelectionForeColor = arch == "Yes" ? Theme.Good : Theme.Warn;
             long cap = ((Media)_media.SelectedItem).Bytes;
-            r.Cells["Discs"].Value = DiscCount(g, cap);
+            r.Cells["Discs"].Value = DiscCount(g, cap, RecoveryPercent);
             Color c = g.CanMake ? Theme.Good : g.Backup != null ? Theme.Warn : Theme.Dim;
             r.Cells["Status"].Style.ForeColor = c;
             r.Cells["Status"].Style.SelectionForeColor = c;
         }
 
-        static string DiscCount(Game g, long cap)
+        int RecoveryPercent { get { return Features.RecoveryAndFill ? RecoveryChoices[Math.Max(0, _recovery.SelectedIndex)] : 0; } }
+
+        static string DiscCount(Game g, long cap, int recovery)
         {
             if (!g.CanMake) return "";
-            if (!g.Ready) return cap == 0 ? "1" : g.Size <= cap ? "1" : "about " + (g.Size + cap - 1) / cap;
+            long size = Recovery.WithRecovery(g.Size, 2147481600, recovery);
+            if (!g.Ready) return cap == 0 ? "1" : size <= cap ? "1" : "about " + (size + cap - 1) / cap;
             try { return DiscBuilder.Plan(g.Backup.Files, cap, 2000000).Count.ToString(); }
             catch (IOException) { return "won't fit"; }
         }
@@ -574,15 +621,34 @@ namespace ShelfPress
             if (games.Count == 0) { Game c = Current(); if (c != null && c.Installed) games.Add(c); }
             if (games.Count == 0) { Warn("Tick a game, or click one in the list, to make its cover."); return; }
             var ids = new HashSet<string>(games.Select(g => g.AppId));
-            CatalogSet set = _cat.Sets.Where(x => x.Games.Count == ids.Count && x.Games.All(y => ids.Contains(y.AppId)))
-                                 .OrderByDescending(x => x.Made ?? "").FirstOrDefault();
+            long capNow = ((Media)_media.SelectedItem).Bytes;
+            string mediaNow = capNow <= 0 ? "" : _media.SelectedItem.ToString();
+            var made = _cat.Sets.Where(x => x.Games.Count == ids.Count && x.Games.All(y => ids.Contains(y.AppId))).OrderByDescending(x => x.Made ?? "").ToList();
+            // the set made for the Disc type picked now; a set made earlier for another disc type would show the wrong discs
+            CatalogSet set = made.FirstOrDefault(x => (x.Media ?? "") == mediaNow);
+            CatalogSet earlier = made.FirstOrDefault();
             if (set == null)
             {
-                long cap = ((Media)_media.SelectedItem).Bytes, size = games.Sum(g => g.Size);
+                // the same count the list shows: the games plus their recovery data, over the disc size
+                long cap = capNow, size = games.Sum(g => Recovery.WithRecovery(g.Size, 2147481600, RecoveryPercent));
                 int total = cap <= 0 ? 1 : (int)Math.Max(1, (size + cap - 1) / cap);
                 set = new CatalogSet { Name = games.Count == 1 ? games[0].Name : "Game Collection", Made = DateTime.Now.ToString("yyyy-MM-dd"), Media = cap <= 0 ? "" : _media.SelectedItem.ToString(), Total = total };
                 foreach (Game g in games) set.Games.Add(new CatalogGame { AppId = g.AppId, Name = g.Name, Version = g.BuildId ?? "", Size = g.Size, Discs = Enumerable.Range(1, total).ToList() });
-                if (games.Count > 1)
+                if (earlier != null)
+                {
+                    // same games made before on another disc type: keep the name, the back cover details and where the art was moved
+                    set.Name = earlier.Name;
+                    set.Description = earlier.Description; set.Requirements = earlier.Requirements; set.Credits = earlier.Credits;
+                    set.Features = earlier.Features; set.Genres = earlier.Genres; set.Rating = earlier.Rating; set.Languages = earlier.Languages;
+                    set.RequirementsLooked = earlier.RequirementsLooked;
+                    if (earlier.Art != null) set.Art = new Dictionary<string, ArtPos>(earlier.Art);
+                    // and a collection keeps its game order and release years
+                    var order = earlier.Games.Select(x => x.AppId).ToList();
+                    foreach (CatalogGame x in set.Games) x.Year = earlier.Games.First(y => y.AppId == x.AppId).Year;
+                    set.Games.Sort((x, y) => order.IndexOf(x.AppId).CompareTo(order.IndexOf(y.AppId)));
+                    set.Ordered = earlier.Ordered; set.YearsLooked = earlier.YearsLooked;
+                }
+                else if (games.Count > 1)
                 {
                     string name = Prompt("Name for the collection's cover:", "Game Collection");
                     if (name == null) return;
@@ -685,8 +751,8 @@ namespace ShelfPress
         {
             List<Game> list = Ticked().Where(g => g.CanMake).GroupBy(g => g.AppId).Select(x => x.First()).ToList();
             List<Game> no = list.Where(g => !g.HasFiles).ToList();
-            List<Game> gog = list.Where(g => Stores.IsGog(g.AppId)).ToList();
-            if (gog.Count > 0) { Warn("GOG games can't go in a collection yet. Untick these and make them on their own discs:\n\n" + string.Join("\n", gog.Select(g => g.Name))); return; }
+            List<Game> gog = list.Where(g => Stores.IsGog(g.AppId) || Stores.IsEa(g.AppId) || Stores.IsUbisoft(g.AppId)).ToList();
+            if (gog.Count > 0) { Warn((Features.Ubisoft ? "GOG, EA and Ubisoft" : Features.Ea ? "GOG and EA" : "GOG") + " games can't go in a collection yet. Untick these and make them on their own discs:\n\n" + string.Join("\n", gog.Select(g => g.Name))); return; }
             if (no.Count > 0) { Warn("A collection needs the games installed. Untick these, or install them first:\n\n" + string.Join("\n", no.Select(g => g.Name))); return; }
             if (!Prepare(output, list)) return;
             string target = CollectionBuilder.TargetFolder(name, output, usb);
@@ -695,7 +761,7 @@ namespace ShelfPress
 
             var opt = new BuildOptions
             {
-                Output = output, DiscBytes = usb ? 0 : ((Media)_media.SelectedItem).Bytes, ToFolder = usb, Verify = _verify.Checked, Saves = _saves.Checked ? PackSaves : (Func<Game, byte[]>)null, Overwrite = overwrite,
+                Output = output, DiscBytes = usb ? 0 : ((Media)_media.SelectedItem).Bytes, ToFolder = usb, Verify = _verify.Checked, Saves = _saves.Checked ? PackSaves : (Func<Game, byte[]>)null, Overwrite = overwrite, Recovery = RecoveryPercent, Fill = Features.RecoveryAndFill && _fill.Checked,
                 SetupExe = Application.ExecutablePath, Banner = banner, Icon = icon
             };
             SetupLook.FillMusic(opt, _set);
@@ -707,7 +773,7 @@ namespace ShelfPress
                 catch (Exception ex) { error = ex; }
             });
             if (stopped) { _state.Text = "Cancelled."; return; }
-            if (error != null) { _state.Text = "The collection failed (see the log)."; Log(name + ": FAILED - " + error.Message); return; }
+            if (error != null) { _state.Text = "The collection failed (see the messages below)."; Log(name + ": FAILED - " + error.Message); return; }
             AddToCatalog(opt, usb ? "USB" : opt.DiscBytes == 0 ? "" : _media.SelectedItem.ToString());
             foreach (Game g in list) _checked.Remove(Key(g));
             FillGrid();
@@ -749,6 +815,8 @@ namespace ShelfPress
             long disc = ((Media)_media.SelectedItem).Bytes;
             string media = usb ? "USB" : disc == 0 ? "" : _media.SelectedItem.ToString();
             bool verify = _verify.Checked;
+            int recovery = RecoveryPercent;
+            bool fill = Features.RecoveryAndFill && _fill.Checked;
             Func<Game, byte[]> saves = _saves.Checked ? PackSaves : (Func<Game, byte[]>)null;
             string self = Application.ExecutablePath;
             int ok = 0, bad = 0;
@@ -763,11 +831,13 @@ namespace ShelfPress
                     {
                         var opt = new BuildOptions
                         {
-                            Output = output, DiscBytes = usb ? 0 : disc, ToFolder = usb, Saves = saves, Verify = verify, Overwrite = overwrite,
+                            Output = output, DiscBytes = usb ? 0 : disc, ToFolder = usb, Saves = saves, Verify = verify, Overwrite = overwrite, Recovery = recovery, Fill = fill,
                             SetupExe = self
                         };
                         if (Stores.IsEpic(g.AppId)) EpicPictures(g, opt);
                         else if (Stores.IsGog(g.AppId)) GogPictures(g, opt);
+                        else if (Stores.IsEa(g.AppId)) EaPictures(g, opt);
+                        else if (Stores.IsUbisoft(g.AppId)) EaPictures(g, opt);
                         else { opt.ArtFile = Steam.FindArt(g.AppId); opt.IconFile = Steam.FindIcon(g.AppId); if (opt.IconFile == null) SteamIcon(g, opt); }
                         try { SetupLook.Fill(opt, g, _set); } catch (Exception ex) { Log(g.Name + ": Setup's picture or music was left out. " + ex.Message); }
                         DiscBuilder.Build(g, opt, (what, p) => Progress(head + what, p), Log, token);
@@ -786,7 +856,7 @@ namespace ShelfPress
                 }
             });
             _state.Text = (stopped ? "Cancelled. " : "Finished. ") + ok + (ok == 1 ? " game" : " games") + (usb ? " copied" : " ready to burn") +
-                          (bad > 0 ? ", " + bad + " failed (see the log)" : "") + "." + (usb && ok > 0 ? " Eject the stick before you pull it out." : "");
+                          (bad > 0 ? ", " + bad + " failed (see the messages below)" : "") + "." + (usb && ok > 0 ? " Eject the stick before you pull it out." : "");
             if (!usb && !stopped && made.Count == 1) OfferBurn(made[0]);
         }
 
@@ -794,13 +864,73 @@ namespace ShelfPress
         void OfferBurn(string folder)
         {
             string iso = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.iso").OrderBy(f => f).FirstOrDefault() : null;
-            if (iso == null || !new WindowsBurner().Available) return;
+            if (iso == null || !NewBurner().Available) return;
             if (Ask("The ISOs are ready. Burn them now?")) Burn(iso);
+        }
+
+        // The line under Disc type: what's in each burner, looked at every few seconds while no burn or erase window is open.
+        async Task LookAtDiscs()
+        {
+            if (_discLooking || _discWindowOpen || !Visible || _cancel != null) return;     // not while making ISOs or checking a disc
+            _discLooking = true;
+            try
+            {
+                long want = _media.SelectedItem is Media m ? m.Bytes : 0;
+                string mediaName = _media.SelectedItem == null ? "" : _media.SelectedItem.ToString();
+                var lines = await Task.Run(() =>
+                {
+                    var list = new List<KeyValuePair<string, DiscStatus.Line>>();
+                    if (!_discBurner.Available) return list;
+                    if (_discDrives == null || DateTime.Now - _discDrivesAt > TimeSpan.FromMinutes(1))
+                    {
+                        try { _discDrives = _discBurner.Drives().Where(d => d.Root != "").ToList(); } catch (Exception) { _discDrives = new List<BurnDrive>(); }
+                        _discDrivesAt = DateTime.Now;
+                    }
+                    foreach (BurnDrive d in _discDrives)
+                    {
+                        string letter = EraseUi.Letter(d);
+                        if (letter != null && ArchivSector_OD.Burning.BurnEngine.IsBusy(letter)) continue;
+                        DiscState st;
+                        try { st = _discBurner.Disc(d); } catch (Exception) { continue; }
+                        DiscStatus.Line l = DiscStatus.Describe(st);
+                        if (st != null && st.Present && st.Blank && st.Free > 0 && want > 0 && st.Free < want - (want / 50))
+                        {
+                            l.Text += " It's smaller than the Disc type picked above (" + mediaName + ").";
+                            l.Color = Theme.Warn;
+                        }
+                        list.Add(new KeyValuePair<string, DiscStatus.Line>(d.Root.TrimEnd('\\'), l));
+                    }
+                    return list;
+                });
+                if (_discWindowOpen) return;
+                if (lines.Count == 0) { _discLine.Text = ""; return; }
+                // drives with a disc in them get a line each; empty drives are only mentioned when no drive has a disc
+                const string empty = "No disc in the drive.";
+                var full = lines.Where(kv => kv.Value.Text != empty).ToList();
+                var none = lines.Where(kv => kv.Value.Text == empty).Select(kv => kv.Key).ToList();
+                _discLine.Text = full.Count > 0
+                    ? string.Join("     ", full.Select(kv => kv.Key + "  " + kv.Value.Text))
+                    : "No disc in " + (none.Count == 1 ? none[0] : string.Join(", ", none.Take(none.Count - 1)) + " or " + none.Last()) + ".";
+                _discLine.ForeColor = lines.Any(kv => kv.Value.Color == Theme.Warn) ? Theme.Warn : lines.Any(kv => kv.Value.Color == Theme.Good) ? Theme.Good : Theme.Dim;
+            }
+            finally { _discLooking = false; }
+        }
+
+        // ShelfPress's own burner from 1.5 on; Windows' burning before that.
+        static IBurner NewBurner() { return Features.OwnBurner ? (IBurner)new OwnBurner() : new WindowsBurner(); }
+
+        void EraseDisc()
+        {
+            var burner = new OwnBurner();
+            if (!burner.Available) { Warn("Windows' disc burning isn't available on this PC."); return; }
+            _discWindowOpen = true;
+            try { using (var f = new EraseForm(burner)) f.ShowDialog(this); }
+            finally { _discWindowOpen = false; }
         }
 
         void Burn(string iso)
         {
-            var burner = new WindowsBurner();
+            IBurner burner = NewBurner();
             if (!burner.Available) { Warn("Windows' disc burning isn't available on this PC."); return; }
             if (iso == null)
             {
@@ -820,7 +950,11 @@ namespace ShelfPress
             if (missing != "" && !Ask(missing + "\n\nBurn the discs that are there anyway?")) return;
             Log("Burning " + name + " (" + discs.Count + (discs.Count == 1 ? " disc)" : " discs)"));
             using (var f = new BurnForm(burner, discs, name, (root, r) => Ui(() => { RememberCheck(root, r); Log(name + ": " + r.Name + (r.Problems.Count == 0 ? " burned and checked OK." : " has " + r.Problems.Count + " problems.")); })))
-                f.ShowDialog(this);
+            {
+                _discWindowOpen = true;
+                try { f.ShowDialog(this); }
+                finally { _discWindowOpen = false; }
+            }
         }
 
         bool RoomOn(string root, long need)
@@ -848,6 +982,28 @@ namespace ShelfPress
             if (wide == null) return;
             using (var b = Banner.Make("", new List<string> { wide }, 920, 430, false)) opt.Art = Banner.ToJpeg(b, 920);
             using (var b = Banner.Make("", new List<string> { tall }, 256, 256, false)) opt.Icon = Banner.ToIcon(b);
+        }
+
+        // EA games keep no pictures of their own: the disc icon comes from the game's exe, and the Setup picture from art
+        // that Find art online downloaded, when there is some.
+        static void EaPictures(Game g, BuildOptions opt)
+        {
+            try
+            {
+                string dir = g.EaDir ?? g.UbisoftDir;
+                // the game's own exe: at the top of its folder, or in bin\ (Watch_Dogs keeps it there)
+                var exes = Directory.GetFiles(dir, "*.exe").ToList();
+                if (exes.Count == 0 && Directory.Exists(Path.Combine(dir, "bin"))) exes.AddRange(Directory.GetFiles(Path.Combine(dir, "bin"), "*.exe"));
+                string exe = exes.OrderByDescending(f => new FileInfo(f).Length).FirstOrDefault();
+                if (exe != null)
+                    using (Icon ic = Icon.ExtractAssociatedIcon(exe))
+                    using (Bitmap b = ic.ToBitmap())
+                    using (var big = new Bitmap(b, 256, 256)) opt.Icon = Banner.ToIcon(big);
+            }
+            catch (Exception) { }
+            string wide = ArtCache.Get(g.AppId, "hero");
+            if (wide == null) return;
+            try { using (var b = Banner.Make("", new List<string> { wide }, 920, 430, false)) opt.Art = Banner.ToJpeg(b, 920); } catch (Exception) { }
         }
 
         // GOG: the background from the game's webcache.zip for the Setup picture, and the game's own icon for the disc.
@@ -915,6 +1071,30 @@ namespace ShelfPress
             if (Directory.Exists(p)) OpenFolder(p); else Warn("Pick a folder to save the ISOs to first.");
         }
 
+        // ------------------------------------------------------------ updates
+
+        // A few seconds after start, unless the About window turned it off. Says nothing unless there is an update.
+        async Task StartupUpdateCheck()
+        {
+            if (Settings.Load().NoUpdateCheck) return;
+            await Task.Delay(4000);
+            Updater.Result r = await Task.Run(() => Updater.Check());
+            if (r.Status != Updater.Status.UpdateAvailable || IsDisposed) return;
+            await Updater.OfferAndRun(r, this, () => _busy);
+        }
+
+        async Task CheckUpdates(Button b)
+        {
+            b.Enabled = false;
+            string was = b.Text;
+            b.Text = "Checking...";
+            Updater.Result r = await Task.Run(() => Updater.Check());
+            b.Text = was;
+            b.Enabled = !_busy;
+            if (r.Status == Updater.Status.UpdateAvailable) await Updater.OfferAndRun(r, this, () => _busy);
+            else MessageBox.Show(this, r.Message, "Check for updates", MessageBoxButtons.OK, r.Status == Updater.Status.Failed ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        }
+
         // ------------------------------------------------------------ plumbing
 
         // Runs work off the UI thread. Returns true if it was cancelled.
@@ -961,7 +1141,17 @@ namespace ShelfPress
         {
             if (InvokeRequired) { Ui(() => Log(s)); return; }
             _log.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + s + Environment.NewLine);
+            // also kept in %AppData%\ShelfPress\ShelfPress.log, so a problem can be looked at (or sent) after closing
+            try
+            {
+                string f = LogFile;
+                if (File.Exists(f) && new FileInfo(f).Length > 2000000) { File.Delete(f + ".old"); File.Move(f, f + ".old"); }
+                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + s + Environment.NewLine);
+            }
+            catch (Exception) { }
         }
+
+        static string LogFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ShelfPress", "ShelfPress.log"); } }
 
         void Warn(string s) { MessageBox.Show(this, s, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
         bool Ask(string s) { return MessageBox.Show(this, s, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
@@ -985,11 +1175,14 @@ namespace ShelfPress
         {
             _set.OutputFolder = _out.Text.Trim();
             _set.Media = _media.SelectedIndex;
+            _set.MediaName = ((Media)_media.SelectedItem).Name;
             _set.GamesFolder = _lib.Text.Trim();
             _set.EpicFolder = _epic.Text.Trim();
             _set.BackupFolder = _src.Text.Trim();
             _set.Verify = _verify.Checked;
             _set.IncludeSaves = _saves.Checked;
+            _set.Recovery = RecoveryPercent;
+            _set.FillDiscs = _fill.Checked;
             try { _set.Save(); } catch (Exception ex) { Log("Could not save settings: " + ex.Message); }
         }
 

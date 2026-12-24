@@ -34,7 +34,7 @@ Windows may show a "Windows protected your PC" message, because the program isn'
 - **Burns Them Too:** Burn a whole set straight from ShelfPress. It asks for each blank disc and checks every disc after burning.
 - **Steam, Epic and GOG:** Games from all three stores show up in one list. Steam and Epic games can even share a collection.
 - **Custom Collections:** Bundle multiple games into a single set (such as your entire LEGO or Half-Life collection) with custom cover art and disc icons.
-- **Classic Retail Setup Experience:** Insert Disc 1 and run `Setup.exe`. ShelfPress copies the files into your Steam library, Epic folder or GOG games folder, prompts for the next disc when needed, and adds the game to the launcher (or, for GOG, back into GOG Galaxy with Start menu and desktop shortcuts) so it is ready to play. When installing a collection, simply check the specific titles you want.
+- **Classic Retail Setup Experience:** Insert Disc 1 and run `Setup.exe`. ShelfPress copies the files into your Steam library, Epic folder, GOG games folder, prompts for the next disc when needed, and adds the game to the launcher (or, for GOG, back into GOG Galaxy with Start menu and desktop shortcuts) so it is ready to play. When installing a collection, simply check the specific titles you want.
 - **Packs Your Save Games:** Locates and bundles save files for thousands of games, and can restore them during installation. You can add a save folder yourself if one isn't found.
 - **Printable Case Covers:** Make a DVD, Blu-ray or CD jewel case cover, and a label for each disc, for any set, in a Steam, Epic or GOG look, with the game's art on the front, the title on the spine and the disc list on the back. **Find art online** pulls Steam store art (no account needed) or SteamGridDB art with your own free key, and can use real retail box and disc scans from the LaunchBox Games Database.
 - **Disc Catalog:** Every set is added to a searchable list, so you can find which disc a game is on, where you keep it, and when you last checked it.
@@ -67,7 +67,7 @@ Save locations come from [PCGamingWiki](https://www.pcgamingwiki.com) ([CC BY-NC
 
 ## ⚖️ Disclaimer
 
-ShelfPress is an independent third-party utility and is not affiliated with, endorsed by, or sponsored by Valve Corporation, Epic Games, Inc. or GOG sp. z o.o. Steam is a trademark or registered trademark of Valve Corporation in the U.S. and/or other countries. Epic Games and the Epic Games Launcher are trademarks or registered trademarks of Epic Games, Inc. in the U.S. and/or other countries. GOG and GOG Galaxy are trademarks of GOG sp. z o.o.
+ShelfPress is an independent third-party utility and is not affiliated with, endorsed by, or sponsored by Valve Corporation, Epic Games, Inc. or GOG sp. z o.o.. Steam is a trademark or registered trademark of Valve Corporation in the U.S. and/or other countries. Epic Games and the Epic Games Launcher are trademarks or registered trademarks of Epic Games, Inc. in the U.S. and/or other countries. GOG and GOG Galaxy are trademarks of GOG sp. z o.o.
 
 ## 📄 License
 

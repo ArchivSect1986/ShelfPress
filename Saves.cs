@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -92,7 +92,7 @@ namespace ShelfPress
         {
             var places = new List<string>();
             string[] known;
-            if (Stores.IsEpic(appId) || Stores.IsGog(appId))
+            if (Stores.IsEpic(appId) || Stores.IsGog(appId) || Stores.IsEa(appId) || Stores.IsUbisoft(appId))
             {
                 string cloud = Stores.IsEpic(appId) ? Epic.SavePlace(appId) : null;
                 if (cloud != null) places.Add(cloud);

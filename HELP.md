@@ -76,7 +76,7 @@ The catalog is kept in `%AppData%\ShelfPress\catalog.json`, with the version bef
 
 ## Check a disc
 
-**Check a disc...** reads a whole disc, stick or folder and compares it with its checksums. Hand-made discs from a Steam backup have no checksums, so those only get a read test.
+**Check a disc...** reads a whole disc, stick or folder and compares it with its checksums. Hand-made discs from a Steam backup have no checksums, so those only get a read test. On a disc with recovery data, a damaged part is reported as repairable or not.
 
 ## What is on a disc
 
@@ -101,6 +101,14 @@ Windows 10 or 11 (.NET Framework 4.8 is built in on current versions).
 ## Build
 
 Open `ShelfPress.csproj` in Visual Studio 2022 and build Release, or run `dotnet build -c Release`.
+
+## Updates
+
+A few seconds after it starts, ShelfPress asks GitHub whether there is a newer version, and says nothing unless there is. **Check for updates** does the same at any time. **Update now** downloads the new version, checks it against GitHub's checksum, closes ShelfPress, puts the new files in place and opens ShelfPress again. Your settings, catalog and downloaded art are kept. If the ShelfPress folder can't be written to (for example under Program Files), it opens the download page instead. The startup check can be turned off in the About window.
+
+## Messages and the log
+
+What ShelfPress is doing, and anything that went wrong, is listed in the box at the bottom of the main window. Everything there is also saved to `%AppData%\ShelfPress\ShelfPress.log`, so it is still there after you close ShelfPress. Right-click the box to copy it all or open the log file.
 
 ## Credits
 

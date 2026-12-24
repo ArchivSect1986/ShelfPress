@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -14,22 +14,26 @@ namespace ShelfPress
     {
         public static bool IsEpic(string id) { return id.Length == 11 && id[0] == 'e' && id.Skip(1).All(c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f'); }
         public static bool IsGog(string id) { return Gog.IsGog(id); }
-        public static bool IsId(string id) { return !string.IsNullOrEmpty(id) && (Steam.IsDigits(id) || IsEpic(id) || IsGog(id)); }
-        public static string Name(string id) { return IsEpic(id) ? "Epic" : IsGog(id) ? "GOG" : "Steam"; }
+        public static bool IsEa(string id) { return Ea.IsEa(id); }
+        public static bool IsUbisoft(string id) { return Ubisoft.IsUbisoft(id); }
+        public static bool IsId(string id) { return !string.IsNullOrEmpty(id) && (Steam.IsDigits(id) || IsEpic(id) || IsGog(id) || IsEa(id) || IsUbisoft(id)); }
+        public static string Name(string id) { return IsEpic(id) ? "Epic" : IsGog(id) ? "GOG" : IsEa(id) ? "EA" : IsUbisoft(id) ? "Ubisoft" : "Steam"; }
 
         // The store's own note that a game is installed. It goes on Disc 1 and back into the store during Setup.
-        public static string RecordName(string id) { return IsEpic(id) ? "epic_" + id + ".json" : IsGog(id) ? "gog_" + id.Substring(1) + ".json" : "appmanifest_" + id + ".acf"; }
+        public static string RecordName(string id) { return IsEpic(id) ? "epic_" + id + ".json" : IsGog(id) ? "gog_" + id.Substring(1) + ".json" : IsEa(id) ? "ea_" + id.Substring(1) + ".json" : IsUbisoft(id) ? "ubisoft_" + id.Substring(1) + ".json" : "appmanifest_" + id + ".acf"; }
 
-        public static byte[] Record(Game g) { return IsEpic(g.AppId) ? Epic.Record(g) : IsGog(g.AppId) ? Gog.Record(g) : File.ReadAllBytes(g.ManifestPath); }
+        public static byte[] Record(Game g) { return IsEpic(g.AppId) ? Epic.Record(g) : IsGog(g.AppId) ? Gog.Record(g) : IsEa(g.AppId) ? Ea.Record(g) : IsUbisoft(g.AppId) ? Ubisoft.Record(g) : File.ReadAllBytes(g.ManifestPath); }
 
         // The store's own version of the game, from its record on the disc.
-        public static string RecordVersion(byte[] rec, string id) { return IsEpic(id) ? Epic.RecordVersion(rec, id) : IsGog(id) ? Gog.RecordVersion(rec, id) : Steam.ReadManifest(rec).BuildId; }
+        public static string RecordVersion(byte[] rec, string id) { return IsEpic(id) ? Epic.RecordVersion(rec, id) : IsGog(id) ? Gog.RecordVersion(rec, id) : IsEa(id) ? Ea.RecordVersion(rec, id) : IsUbisoft(id) ? Ubisoft.RecordVersion(rec, id) : Steam.ReadManifest(rec).BuildId; }
 
         public static void CheckUnchanged(Game g, byte[] before)
         {
             bool same;
             if (IsEpic(g.AppId)) same = Epic.Record(g).SequenceEqual(before);
             else if (IsGog(g.AppId)) same = Gog.Record(g).SequenceEqual(before);
+            else if (IsEa(g.AppId)) same = Ea.Record(g).SequenceEqual(before);
+            else if (IsUbisoft(g.AppId)) same = Ubisoft.Record(g).SequenceEqual(before);
             else
             {
                 Game now = Steam.ReadManifest(g.ManifestPath);
@@ -38,7 +42,7 @@ namespace ShelfPress
             if (!same) throw new IOException(Name(g.AppId) + " updated " + g.Name + " while it was being read. Try again.");
         }
 
-        public static string FindWideArt(string id, bool wide) { return IsEpic(id) ? Epic.Art(id, wide) : IsGog(id) ? (wide ? Gog.Art(id, true) : null) : Steam.FindWideArt(id, wide); }
+        public static string FindWideArt(string id, bool wide) { return IsEpic(id) ? Epic.Art(id, wide) : IsGog(id) ? (wide ? Gog.Art(id, true) : null) : IsEa(id) || IsUbisoft(id) ? null : Steam.FindWideArt(id, wide); }
     }
 
     // The new Epic Games Launcher (2026). It keeps one line per change in installations.jsonl and reads the file when it starts;

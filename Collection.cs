@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -100,10 +100,10 @@ namespace ShelfPress
                 Action<int> count = Hashing.Percent(total, p => progress("Writing", p));
                 foreach (Game g in games.OrderByDescending(x => folders[x].Size))
                 {
-                    long need = folders[g].TarSizeLimit;
+                    long need = Recovery.WithRecovery(folders[g].TarSizeLimit, 2147481600, o.Recovery);
                     OpenDisc fits = o.DiscBytes == 0 ? discs.FirstOrDefault()
                                                      : discs.FirstOrDefault(d => o.DiscBytes - DiscBuilder.Tail - d.Iso.Length >= need);
-                    var span = new DiscSpanner(n => n == 1 && fits != null ? fits : addDisc(), o.DiscBytes, g.AppId + ".tar");
+                    var span = new DiscSpanner(n => n == 1 && fits != null ? fits : addDisc(), o.DiscBytes, g.AppId + ".tar", o.Recovery);
                     folders[g].WriteTo(span, count, cancel);
                     span.EndPart();
                     Stores.CheckUnchanged(g, manifests[g]);
@@ -126,6 +126,7 @@ namespace ShelfPress
                         Format = 4, SetId = setId, Number = number, Total = discs.Count, AppId = "0", Name = name, Size = total,
                         Files = new List<DiscFile>(), Games = entries, Made = DateTime.Now.ToString("yyyy-MM-dd")
                     };
+                    if (o.Fill && !o.ToFolder) DiscBuilder.FillEnd(d, o);
                     d.Iso.Add("autorun.inf", DiscBuilder.AutoRun(name, number, discs.Count, icon));
                     o.Result = CatalogSet.From(info);
                     info.Extras = d.Iso.Added.ToList();
@@ -150,7 +151,7 @@ namespace ShelfPress
         static string ReadMe(string name, List<Game> games, bool toFolder)
         {
             var t = new List<string> { name, "" };
-            t.AddRange(games.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => "  " + g.Name + (Stores.IsEpic(g.AppId) ? "  (Epic, files " + g.AppId + ")" : Stores.IsGog(g.AppId) ? "  (GOG, files " + g.AppId + ")" : "  (Steam app " + g.AppId + ")")));
+            t.AddRange(games.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => "  " + g.Name + (Stores.IsEpic(g.AppId) ? "  (Epic, files " + g.AppId + ")" : Stores.IsGog(g.AppId) ? "  (GOG, files " + g.AppId + ")" : Stores.IsEa(g.AppId) ? "  (EA app, files " + g.AppId + ")" : Stores.IsUbisoft(g.AppId) ? "  (Ubisoft Connect, files " + g.AppId + ")" : "  (Steam app " + g.AppId + ")")));
             t.AddRange(new[]
             {
                 "", "Run Setup.exe" + (toFolder ? "" : " on Disc 1") + " and tick the games you want.",
