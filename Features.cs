@@ -8,7 +8,7 @@ namespace ShelfPress
     //   4 = 1.6  EA app                                    8 = 2.0  collection covers
     public static class Features
     {
-        public const int Level = 1;
+        public const int Level = 2;
 
         public static bool RecoveryAndFill { get { return Level >= 2; } }
         public static bool OwnBurner { get { return Level >= 3; } }

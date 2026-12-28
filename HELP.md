@@ -74,6 +74,16 @@ Press **Catalog** for a list of every set and which disc each game is on. Search
 
 The catalog is kept in `%AppData%\ShelfPress\catalog.json`, with the version before it as `catalog.json.bak`.
 
+## Recovery data
+
+Discs get scratched and age. With **Recovery data 5%** (or 10%) picked next to the disc type, every data part on a disc gets a small `.rec` file right after it, holding repair blocks for it. If part of a disc can't be read later, Setup rebuilds the damaged spots from those blocks while it installs, and the game comes out exactly as it went on. At 5%, each 2 GB part can lose about 100 MB in a row (one long scratch) and still be repaired; 10% doubles that. It takes that much more space, so the Discs column may show one more disc for a big game. **Check a disc** tells you whether a damaged disc can still be repaired. Making recovery data adds a little time to making the ISOs. Pick **No recovery data** to leave it out. Discs made from Steam backup folders don't get recovery data.
+
+## Fill each disc
+
+With **Fill each disc** ticked, every disc is filled out to its edge, the way TargetFill Pro fills discs. The last disc of a set usually has room left over, and that room is used two ways: first for more recovery data (up to 25% instead of 5% or 10%, when recovery data is on), then blank padding, half before the game data and half after it. That puts the game data in the middle of the disc, away from the inner and outer edges where discs wear and get handled most. The padding is a sparse part of the ISO, so it takes no space on your drive and costs no time to make, but it is burned like everything else, so a padded disc takes as long to burn as a full one. Padding is never added to a USB copy.
+
+Blu-ray sizes leave room for the spare area Windows keeps on a blank BD-R, so the ISOs burn with Windows' own burning.
+
 ## Check a disc
 
 **Check a disc...** reads a whole disc, stick or folder and compares it with its checksums. Hand-made discs from a Steam backup have no checksums, so those only get a read test. On a disc with recovery data, a damaged part is reported as repairable or not.
